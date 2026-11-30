@@ -1,8 +1,11 @@
--- =============================================================
---  Token Applier – Token Manager
+-- ==============================================================
+--  Token Applier – v1.4.5
 --  One controller handles any token type via full JSON template
--- =============================================================
--- ================== created by MrAltF4 ========================
+-- ==============================================================
+
+-- ══════════════════
+-- Created by MrAltF4
+-- ══════════════════
 
 -- ──────────────────────────────────────────────────────────────
 --  OTHER CONSTANTS
@@ -105,7 +108,6 @@
 	local saveStatePending  	= false
 	local saveStateDelay    	= 0.5   -- seconds; tune down to 0.2 if you want snappier persistence
 	local targetMapCache    	= nil   -- invalidated when hoverEntries changes
-	local seatedColors 			= {}
 	local dropTemplateEnabled 	= true
 	local hudDraggable 			= false
 	local hudRootOffsetXY 		= "-400 2"
@@ -3746,18 +3748,20 @@
 			end)
 			return (ok and sel) or {}
 		end
-		-- First selection from a player who is NOT mid-transfer (drives the dynamic panel)
+		-- First selection from a player who is NOT mid-transfer (drives the dynamic panel).
+		-- Asks TTS who is seated every time: keeping our own list missed anyone who took or changed
+		-- seat after load, and their dynamic buttons never showed (#114).
 		local function getSelection()
-			for colour, _ in pairs(seatedColors) do
-				if not pendingTransfers[colour] then
+			for _, p in ipairs(Player.getPlayers()) do
+				local colour = p.color
+				if colour ~= "Grey" and not pendingTransfers[colour] then
 					local sel = getPlayerSelection(colour)
 					if #sel > 0 then return sel end
 				end
 			end
 			return {}
 		end
-		local function poll()
-			if applierDestroyed then selectionLoopRunning = false return end
+		local function checkSelections()
 			-- Each player mid-transfer: only THEIR OWN selection picks the destination
 			for colour, _ in pairs(pendingTransfers) do
 				local sel = getPlayerSelection(colour)
@@ -3782,6 +3786,17 @@
 						dynHideDelay = true
 					end
 				end
+			end
+		end
+		-- pcall: one error used to end this loop, so the dynamic buttons were gone until a reload (#114).
+		-- Now it is reported once and the loop carries on.
+		local errorShown = false
+		local function poll()
+			if applierDestroyed then selectionLoopRunning = false return end
+			local ok, err = pcall(checkSelections)
+			if not ok and not errorShown then
+				errorShown = true
+				print("[Token Applier] Selection check hit an error and carried on: " .. tostring(err))
 			end
 			Wait.time(poll, 0.3)
 		end
@@ -4053,12 +4068,6 @@
 	    startSelectionLoop()
 	    startHudWatch()
 	    restorePreview()
-		for _, colour in ipairs({"Red","Blue","White","Green","Yellow","Orange","Purple","Pink","Teal"}) do
-			local p = Player[colour]
-			if p and p.seated then
-				seatedColors[colour] = true
-			end
-		end
 	end
 
 	-- Called by TTS when this Applier is deleted. Its script would otherwise keep
@@ -4679,14 +4688,9 @@
 	end
 
 -- ──────────────────────────────────────────────────────────────
---  onPlayerConnect event handlers
+--  Player event handlers
 -- ──────────────────────────────────────────────────────────────
-	function onPlayerConnect(player)
-		seatedColors[player.color] = true
-	end
-
 	function onPlayerDisconnect(player)
-		seatedColors[player.color] = nil
 		pendingTransfers[player.color] = nil   -- don't leave their transfer waiting for whoever sits next
 	end
 
