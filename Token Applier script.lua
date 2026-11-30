@@ -466,7 +466,7 @@
 			{ name = "Pink",   hex = "#D81B60" },
 			{ name = "White",  hex = "#FFFFFF" },
 		},
-		hudPanelH = 116,            -- HUD customise panel height (its top = 240 + this)
+		hudPanelH = 142,            -- HUD customise panel height (its top = 240 + this)
 		-- Dynamic button layout (#101): where each modifier button sits, as {column, row} (0-based) in the
 		-- 4×3 grid. Same buttons, only the positions change. Saved as dynLayout.
 		dynLayout  = 1,
@@ -519,7 +519,49 @@
 			{ label = "50%",  color = "#1C1F2880" },
 			{ label = "100%", color = "#1C1F28FF" },
 		},
+		-- HUD scale (#40): one scale on the HUD root resizes everything inside it, text included.
+		hudScale     = 1,      -- 1 = 100% (saved)
+		hudScaleMin  = 0.5,
+		hudScaleMax  = 2,
+		hudScaleStep = 0.1,
+		hudScaleWait = 0.6,    -- seconds after the last click before the HUD resizes (see setHudScale)
+		hudScaleClick = nil,   -- the click currently waiting
+		-- How far the HUD reaches from its root at 100%: settings column, token panel, Set Template
+		hudReach = { left = 256, right = 552, top = 224 },
 	}
+
+	-- Any number → a usable scale: rounded to whole percents (0.1 steps drift), kept in range
+	function CUSTOM.cleanScale(s)
+		s = math.floor((tonumber(s) or 1) * 100 + 0.5) / 100
+		return math.max(CUSTOM.hudScaleMin, math.min(CUSTOM.hudScaleMax, s))
+	end
+
+	function CUSTOM.scaleLabel()
+		return string.format("%d%%", math.floor(CUSTOM.hudScale * 100 + 0.5))
+	end
+
+	-- The scale in the form the XML wants ("x y z")
+	function CUSTOM.scaleXml()
+		return string.format("%.2f %.2f 1", CUSTOM.hudScale, CUSTOM.hudScale)
+	end
+
+	-- "x y" → two numbers, or nil
+	function CUSTOM.parseXY(xy)
+		local x, y = tostring(xy or ""):match("^%s*(%-?[%d%.]+)[%s,]+(%-?[%d%.]+)%s*$")
+		return tonumber(x), tonumber(y)
+	end
+
+	-- Where the HUD root really goes: the chosen spot (hudRootOffsetXY), adjusted so a scaled HUD stays
+	-- on the 1920-wide UI. The root scales from its bottom centre, so bottom spots need nothing vertically;
+	-- top spots keep their TOP edge. The preset spots just fit at 100%, where this changes nothing.
+	function CUSTOM.hudXY()
+		local s = CUSTOM.hudScale
+		local x, y = CUSTOM.parseXY(hudRootOffsetXY)
+		if not (x and y) or s == 1 then return hudRootOffsetXY end
+		x = math.max(-960 + CUSTOM.hudReach.left * s, math.min(960 - CUSTOM.hudReach.right * s, x))
+		if y >= 500 then y = y + CUSTOM.hudReach.top * (1 - s) end
+		return math.floor(x + 0.5) .. " " .. math.floor(y + 0.5)
+	end
 
 	-- A backdrop for one HUD group at the current Background level ("" when it's off).
 	-- A non-clickable rounded Button (Panels can't round), positioned like the HUD's other pieces.
@@ -550,7 +592,7 @@
 	end
 
 	-- Settings column backdrop height: from below the debug row (y 2) up to the Customise button (236),
-	-- or to the customise panel's top (376) while it's open
+	-- or to the customise panel's top (240 + hudPanelH) while it's open
 	function CUSTOM.settingsBgH(customiseOpen)
 		return (customiseOpen and (240 + CUSTOM.hudPanelH) or 236) - 2 + 2 * CUSTOM.bgPad()
 	end
@@ -769,6 +811,7 @@
 				debugOpen           = debugOpen,
 				selectColor         = CUSTOM.selectColor,
 				bgLevel             = CUSTOM.bg,
+				hudScale            = CUSTOM.hudScale,
 				dynLayout           = CUSTOM.dynLayout,
 				customLayout        = (function()   -- the Custom layout's positions: { key = {col, row} }
 					local out, L = {}, CUSTOM.dynLayouts[4]
@@ -816,6 +859,7 @@
 		if type(data.debugOpen) == "boolean" then debugOpen = data.debugOpen end
 		CUSTOM.selectColor = CUSTOM.cleanHex(data.selectColor) or CUSTOM.defaultColor
 		if CUSTOM.bgLevels[data.bgLevel] then CUSTOM.bg = data.bgLevel end
+		CUSTOM.hudScale = CUSTOM.cleanScale(data.hudScale)
 		if CUSTOM.dynLayouts[data.dynLayout] then CUSTOM.dynLayout = data.dynLayout end
 		-- Custom layout: only taken if every button has a valid, unique cell (else it stays a copy of Layout 1)
 		if type(data.customLayout) == "table" then
@@ -1658,7 +1702,11 @@
 			local pos = UI.getAttribute("TokenApplier_hud_root", "offsetXY")
 			print("[DragDebug] getAttribute returned: " .. tostring(pos))
 			print("[DragDebug] hudRootOffsetXY is: " .. tostring(hudRootOffsetXY))
-			if pos and pos ~= "" then
+			-- Only take a spot that isn't simply where we put the HUD ourselves: with HUD scale that's
+			-- already adjusted (CUSTOM.hudXY), and adjusting it again would make the HUD creep
+			local x, y   = CUSTOM.parseXY(pos)
+			local ox, oy = CUSTOM.parseXY(CUSTOM.hudXY())
+			if x and y and (x ~= ox or y ~= oy) then
 				hudRootOffsetXY = pos
 			end
 			saveState()
@@ -1848,6 +1896,36 @@
 		rebuildXML()
 		rebuildHUD()
 	end
+
+	-- HUD scale (#40). The % updates at once on both UIs, but the HUD itself resizes CUSTOM.hudScaleWait
+	-- after the LAST click: its own – / + sit on the HUD, so resizing on every click would slide them
+	-- out from under the cursor. Updated in place, no rebuild.
+	local function setHudScale(s)
+		s = CUSTOM.cleanScale(s)
+		if s == CUSTOM.hudScale then return end
+		CUSTOM.hudScale = s
+		saveState()
+		self.UI.setAttribute("hudScaleBtn_text", "text", CUSTOM.scaleLabel())
+		if hudOff then return end
+		UI.setAttribute("TokenApplier_hud_scaleBtn_text", "text", CUSTOM.scaleLabel())
+		local click = {}
+		CUSTOM.hudScaleClick = click
+		Wait.time(function()
+			if CUSTOM.hudScaleClick ~= click or applierDestroyed then return end   -- clicked again since
+			-- Wait out a UI write in progress: it would put the old size back
+			Wait.condition(function()
+				if hudOff or CUSTOM.hudScaleClick ~= click then return end
+				for _, id in ipairs({ "TokenApplier_hud_root", "TokenApplier_hud_restore" }) do
+					UI.setAttribute(id, "offsetXY", CUSTOM.hudXY())
+					UI.setAttribute(id, "scale",    CUSTOM.scaleXml())
+				end
+			end, function() return not UI.loading end)
+		end, CUSTOM.hudScaleWait)
+	end
+
+	function btn_hudScaleDown(_, _)  setHudScale(CUSTOM.hudScale - CUSTOM.hudScaleStep) end
+	function btn_hudScaleUp(_, _)    setHudScale(CUSTOM.hudScale + CUSTOM.hudScaleStep) end
+	function btn_hudScaleReset(_, _) setHudScale(1) end
 
 	-- Dynamic button layout (#101): cycles Layout 1 → 2 → 3. A rebuild moves the buttons (both UIs).
 	function btn_cycleDynLayout(_, _)
@@ -2448,7 +2526,7 @@
 		table.insert(lines, '</Panel>')
 
 		-- ── Customise (1.4.3): button above Token Creation; panel above it, in the space left of Add Token ──
-		--   Customise button  x -684..-468  y -222..-258      Customise panel  x -684..-236  y -6..-218
+		--   Customise button  x -684..-468  y -222..-258      Customise panel  x -684..-236  y 40..-218
 		local cusStyle = CUSTOM.open and "pressed" or "settingsItem"   -- pressed in while its panel is open
 		table.insert(lines, '<Button id="customiseToggleBtn" onClick="btn_toggleCustomise"')
 		table.insert(lines, '  active="' .. (settingsOpen and "True" or "False") .. '"')
@@ -2459,7 +2537,7 @@
 
 		table.insert(lines, '<Panel id="customisePanel"')
 		table.insert(lines, '  active="' .. ((settingsOpen and CUSTOM.open) and "True" or "False") .. '"')
-		table.insert(lines, '  position="-460 -112 -20" rotation="0 0 0" width="448" height="212"')
+		table.insert(lines, '  position="-460 -89 -20" rotation="0 0 0" width="448" height="258"')
 		table.insert(lines, '  color="' .. op(SETTINGS_PANEL_COLOR) .. '">')
 		table.insert(lines, '  <VerticalLayout spacing="6" padding="8 8 8 8" childAlignment="UpperCenter" childForceExpandHeight="false">')
 		table.insert(lines, '    <Text text="Selection colour" color="' .. SETTINGS_TITLE_COLOR .. '" fontSize="14" fontStyle="Bold" alignment="MiddleCenter" preferredWidth="432" preferredHeight="20" />')
@@ -2480,6 +2558,18 @@
 		table.insert(lines, '      <Text text="HUD background" color="' .. SETTINGS_TITLE_COLOR .. '" fontSize="18" fontStyle="Bold" alignment="MiddleLeft" preferredWidth="200" preferredHeight="40" />')
 		table.insert(lines, '      <Button onClick="btn_cycleBackground" ' .. btnStyle("settingsItem") .. ' fontSize="18" tooltip="Fill the see-through gaps behind the HUD: 0% / 50% / 100% (click to cycle)" preferredWidth="100" preferredHeight="40">'
 			.. '<Text text="' .. CUSTOM.bgLevels[CUSTOM.bg].label .. '" color="' .. BTN_STYLE.settingsItem.textColor .. '" fontSize="18" width="100" height="40" alignment="MiddleCenter" /></Button>')
+		table.insert(lines, '    </HorizontalLayout>')
+		-- HUD scale row (#40): [–][100%][+], the % resets to 100%. Also here so a HUD that got too big
+		-- or too small to use can always be fixed from the object. 128 + 40 + 80 + 40 + 3 gaps of 6 = 306
+		local function scaleBtn(id, fn, label, tip, w)
+			return '      <Button' .. id .. ' onClick="' .. fn .. '" ' .. btnStyle("settingsItem") .. ' fontSize="18" tooltip="' .. tip .. '" preferredWidth="' .. w .. '" preferredHeight="40">'
+				.. '<Text' .. (id ~= "" and ' id="hudScaleBtn_text"' or '') .. ' text="' .. label .. '" color="' .. BTN_STYLE.settingsItem.textColor .. '" fontSize="18" width="' .. w .. '" height="40" alignment="MiddleCenter" /></Button>'
+		end
+		table.insert(lines, '    <HorizontalLayout spacing="6" childAlignment="MiddleCenter" childForceExpandWidth="false" preferredHeight="40">')
+		table.insert(lines, '      <Text text="HUD scale" color="' .. SETTINGS_TITLE_COLOR .. '" fontSize="18" fontStyle="Bold" alignment="MiddleLeft" preferredWidth="128" preferredHeight="40" />')
+		table.insert(lines, scaleBtn('', "btn_hudScaleDown", "–", "Smaller HUD", 40))
+		table.insert(lines, scaleBtn(' id="hudScaleBtn"', "btn_hudScaleReset", CUSTOM.scaleLabel(), "HUD size. Click to go back to 100%", 80))
+		table.insert(lines, scaleBtn('', "btn_hudScaleUp", "+", "Bigger HUD", 40))
 		table.insert(lines, '    </HorizontalLayout>')
 		-- Button layout row (#101): which arrangement the dynamic panel's buttons use (both UIs)
 		table.insert(lines, '    <HorizontalLayout spacing="6" childAlignment="MiddleCenter" childForceExpandWidth="false" preferredHeight="40">')
@@ -2771,7 +2861,7 @@
 		-- ── Root draggable wrapper ──
 		table.insert(lines, '<Panel id="TokenApplier_hud_root"')
 		table.insert(lines, '  rectAlignment="LowerCenter"')
-		table.insert(lines, '  offsetXY="' .. hudRootOffsetXY .. '"')
+		table.insert(lines, '  offsetXY="' .. CUSTOM.hudXY() .. '" scale="' .. CUSTOM.scaleXml() .. '"')   -- HUD scale (#40)
 		table.insert(lines, '  width="200" height="150"')
 		table.insert(lines, '  color="#00000000"')
 		table.insert(lines, '  allowDragging="' .. (hudDraggable and "true" or "false") .. '"')
@@ -3123,7 +3213,7 @@
 	    table.insert(lines, '  <Text id="TokenApplier_hud_debugToggle_text" text="Debug" color="' .. BTN_STYLE[hDbgStyle].textColor .. '" offsetXY="0 ' .. (debugOpen and -1 or 0) .. '" fontSize="9" width="42" height="26" horizontalOverflow="Overflow" alignment="MiddleCenter" /></Button>')
 
 	    -- ── Customise (1.4.3): button right above the Token History panel; its panel opens above that ──
-	    --   Customise button  x -252..-132  y 210..236        Customise panel  x -252..-132  y 240..356 (CUSTOM.hudPanelH)
+	    --   Customise button  x -252..-132  y 210..236        Customise panel  x -252..-132  y 240..382 (CUSTOM.hudPanelH)
 	    local hCusStyle = CUSTOM.open and "pressed" or "settingsItem"   -- pressed in while its panel is open
 	    table.insert(lines, '<Button id="TokenApplier_hud_customiseToggle"')
 	    table.insert(lines, '  active="' .. (settingsOpen and "True" or "False") .. '"')
@@ -3155,6 +3245,17 @@
 	    table.insert(lines, '      <Text text="Background" color="' .. SETTINGS_TITLE_COLOR .. '" fontSize="9" fontStyle="Bold" alignment="MiddleLeft" preferredWidth="62" preferredHeight="22" />')
 	    table.insert(lines, '      <Button onClick="' .. g .. '/btn_cycleBackground" ' .. btnStyle("settingsItem") .. ' fontSize="9" tooltip="Fill the see-through gaps behind the HUD: 0% / 50% / 100% (click to cycle)" preferredWidth="50" preferredHeight="22">'
 	        .. '<Text text="' .. CUSTOM.bgLevels[CUSTOM.bg].label .. '" color="' .. BTN_STYLE.settingsItem.textColor .. '" fontSize="9" width="50" height="22" alignment="MiddleCenter" /></Button>')
+	    table.insert(lines, '    </HorizontalLayout>')
+	    -- HUD scale row (#40): [–][100%][+], the % resets to 100%. 36 + 20 + 28 + 20 + 3 gaps of 4 = 116
+	    local function scaleBtn(id, fn, label, tip, w)
+	        return '      <Button' .. id .. ' onClick="' .. g .. '/' .. fn .. '" ' .. btnStyle("settingsItem") .. ' fontSize="9" tooltip="' .. tip .. '" preferredWidth="' .. w .. '" preferredHeight="22">'
+	            .. '<Text' .. (id ~= "" and ' id="TokenApplier_hud_scaleBtn_text"' or '') .. ' text="' .. label .. '" color="' .. BTN_STYLE.settingsItem.textColor .. '" fontSize="9" width="' .. w .. '" height="22" horizontalOverflow="Overflow" alignment="MiddleCenter" /></Button>'
+	    end
+	    table.insert(lines, '    <HorizontalLayout spacing="4" childAlignment="MiddleCenter" childForceExpandWidth="false" preferredHeight="22">')
+	    table.insert(lines, '      <Text text="Scale" color="' .. SETTINGS_TITLE_COLOR .. '" fontSize="9" fontStyle="Bold" alignment="MiddleLeft" preferredWidth="36" preferredHeight="22" />')
+	    table.insert(lines, scaleBtn('', "btn_hudScaleDown", "–", "Smaller HUD", 20))
+	    table.insert(lines, scaleBtn(' id="TokenApplier_hud_scaleBtn"', "btn_hudScaleReset", CUSTOM.scaleLabel(), "HUD size. Click to go back to 100%", 28))
+	    table.insert(lines, scaleBtn('', "btn_hudScaleUp", "+", "Bigger HUD", 20))
 	    table.insert(lines, '    </HorizontalLayout>')
 	    table.insert(lines, '  </VerticalLayout>')
 	    table.insert(lines, '</Panel><!--TokenApplier_hud_customisePanel-->')
@@ -3370,7 +3471,7 @@
 		table.insert(lines, '<Button id="TokenApplier_hud_restore"')
 	    table.insert(lines, '  active="' .. (not hudVisible and "True" or "False") .. '"')
 	    table.insert(lines, '  rectAlignment="LowerCenter"')
-	    table.insert(lines, '  offsetXY="' .. hudRootOffsetXY .. '"')
+	    table.insert(lines, '  offsetXY="' .. CUSTOM.hudXY() .. '" scale="' .. CUSTOM.scaleXml() .. '"')   -- same size and spot as the HUD (#40)
 	    table.insert(lines, '  width="120" height="26"')
 	    table.insert(lines, '  onClick="' .. g .. '/hud_toggleVisible"')
 	    table.insert(lines, '  ' .. btnStyle("hudAdd"))
