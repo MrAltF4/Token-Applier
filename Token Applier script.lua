@@ -1,5 +1,5 @@
 -- ==============================================================
---  Token Applier – v1.4.5
+--  Token Applier – v1.5.0
 --  One controller handles any token type via full JSON template
 -- ==============================================================
 
@@ -517,6 +517,12 @@
 		-- How far the HUD reaches from its root at 100%: settings column, token panel, Set Template
 		hudReach = { left = 256, right = 552, top = 224 },
 	}
+
+	-- The shipped settings, for Reset all (#120). Taken here, before loadState changes anything.
+	CUSTOM.defaults = { bg = CUSTOM.bg, dynLayout = CUSTOM.dynLayout, hudScale = CUSTOM.hudScale, custom = {} }
+	for k, v in pairs(CUSTOM.dynLayouts[1]) do
+		if type(v) == "table" then CUSTOM.defaults.custom[k] = { v[1], v[2] } end
+	end
 
 	-- Any number → a usable scale: rounded to whole percents (0.1 steps drift), kept in range
 	function CUSTOM.cleanScale(s)
@@ -1170,9 +1176,20 @@
 		return 0
 	end
 
+	-- What makes two same-named tokens "the same" in history (#78): their tint and their image.
+	-- Not the whole JSON, since that holds the table position too, so the same token would pile up.
+	local function historyLook(json)
+		local ok, data = pcall(JSON.decode, json or "")
+		if not ok or type(data) ~= "table" then return "" end
+		local c = type(data.ColorDiffuse) == "table" and data.ColorDiffuse or {}
+		local function ch(v) return math.floor((tonumber(v) or 1) * 100 + 0.5) end
+		return string.format("%d,%d,%d|%s", ch(c.r), ch(c.g), ch(c.b), extractImageURL(data) or "")
+	end
+
 	local function addToHistory(json, scale, name, imageURL)
+	    local look = historyLook(json)
 	    for i, entry in ipairs(tokenHistory) do
-	        if entry.name == name then
+	        if entry.name == name and historyLook(entry.json) == look then
 	            table.remove(tokenHistory, i)
 	            break
 	        end
@@ -1621,6 +1638,7 @@
 		setShown("TokenApplier_hud_customisePanel", settingsOpen and CUSTOM.open)
 		-- Layout switch + Arrange (#101): only with the customise panel open (Arrange: only on Custom)
 		setShown("TokenApplier_hud_dynLayoutBtn", settingsOpen and CUSTOM.open)
+		setShown("TokenApplier_hud_dynLayoutTitle", settingsOpen and CUSTOM.open)
 		setShown("TokenApplier_hud_arrangeBtn", settingsOpen and CUSTOM.open and CUSTOM.dynLayouts[CUSTOM.dynLayout].custom == true)
 		-- Settings backdrop (#100) only exists when Backgrounds is on
 		if CUSTOM.bgLevels[CUSTOM.bg].color then setShown("TokenApplier_hud_settingsBg", settingsOpen) end
@@ -1975,6 +1993,46 @@
 			saveState()
 		end
 		arrangeRefresh()
+	end
+
+	-- ── Reset all customisation (#120): selection colour, background, token button layout (+ the Custom
+	-- arrangement) and HUD scale back to how the mod ships. Two clicks, like Clear history: the first arms
+	-- it (red "Sure?"), a second click by the same player within REMOVE_CONFIRM_TIME does it.
+	local RESET_ALL_LABEL = { oui = "Reset all", hud = "Reset all" }
+	local resetConfirm = nil   -- { color = playerColor } while waiting for the second click
+
+	local function setResetAllLook(ouiText, hudText, styleName)
+		setButtonLook(self.UI, "resetCustomiseBtn", ouiText, styleName)
+		if not hudOff then setHudButtonLook("TokenApplier_hud_resetCustomiseBtn", hudText, styleName) end
+	end
+
+	function btn_resetCustomise(player, _)
+		local playerColor = (type(player) == "userdata" and player.color) or (type(player) == "string" and player) or "any"
+		if not (resetConfirm and resetConfirm.color == playerColor) then
+			local thisConfirm = { color = playerColor }
+			resetConfirm = thisConfirm
+			setResetAllLook("Sure? Click again", "Sure? Again", CLEAR_ARMED_STYLE)
+			Wait.time(function()
+				if resetConfirm == thisConfirm and not applierDestroyed then
+					resetConfirm = nil
+					setResetAllLook(RESET_ALL_LABEL.oui, RESET_ALL_LABEL.hud, "settingsItem")
+				end
+			end, REMOVE_CONFIRM_TIME)
+			return
+		end
+		-- Second click: confirmed. One save + one rebuild of each UI puts every value back on screen.
+		resetConfirm = nil
+		ARRANGE.on, ARRANGE.picked = false, nil
+		CUSTOM.selectColor = CUSTOM.defaultColor
+		CUSTOM.applySelectColor()
+		CUSTOM.bg          = CUSTOM.defaults.bg
+		CUSTOM.dynLayout   = CUSTOM.defaults.dynLayout
+		for k, v in pairs(CUSTOM.defaults.custom) do CUSTOM.dynLayouts[4][k] = { v[1], v[2] } end
+		CUSTOM.hudScale      = CUSTOM.defaults.hudScale
+		CUSTOM.hudScaleClick = nil   -- drop a HUD resize still waiting from a – / + click
+		saveState()
+		rebuildXML()
+		rebuildHUD()
 	end
 
 	function btn_toggleArrange(_, _)
@@ -2524,7 +2582,7 @@
 
 		table.insert(lines, '<Panel id="customisePanel"')
 		table.insert(lines, '  active="' .. ((settingsOpen and CUSTOM.open) and "True" or "False") .. '"')
-		table.insert(lines, '  position="-460 -106 -20" rotation="0 0 0" width="448" height="224"')
+		table.insert(lines, '  position="-460 -83 -20" rotation="0 0 0" width="448" height="270"')   -- bottom edge stays at -218; the Reset all row (#120) grew it upwards
 		table.insert(lines, '  color="' .. op(SETTINGS_PANEL_COLOR) .. '">')
 		table.insert(lines, '  <VerticalLayout spacing="6" padding="8 8 8 8" childAlignment="UpperCenter" childForceExpandHeight="false">')
 		table.insert(lines, '    <Text text="Selection colour" color="' .. SETTINGS_TITLE_COLOR .. '" fontSize="14" fontStyle="Bold" alignment="MiddleCenter" preferredWidth="432" preferredHeight="20" />')
@@ -2563,6 +2621,11 @@
 			table.insert(lines, '      <Button onClick="btn_toggleArrange" ' .. btnStyle(aSt) .. ' fontSize="18" tooltip="Arrange: click a token button, then another (or the empty spot), to swap them. Select a model with tokens first" preferredWidth="100" preferredHeight="40">'
 				.. '<Text text="' .. (ARRANGE.on and "Done" or "Arrange") .. '" color="' .. BTN_STYLE[aSt].textColor .. '" offsetXY="0 ' .. (ARRANGE.on and -2 or 0) .. '" fontSize="18" width="100" height="40" alignment="MiddleCenter" /></Button>')
 		end
+		table.insert(lines, '    </HorizontalLayout>')
+		-- Reset all (#120): everything above back to how the mod ships (two clicks)
+		table.insert(lines, '    <HorizontalLayout spacing="6" childAlignment="MiddleCenter" childForceExpandWidth="false" preferredHeight="40">')
+		table.insert(lines, '      <Button id="resetCustomiseBtn" onClick="btn_resetCustomise" ' .. btnStyle("settingsItem") .. ' fontSize="18" tooltip="Reset all customisation: selection colour, HUD background, token button layout (and your Custom arrangement) and HUD scale. Click twice to confirm" preferredWidth="306" preferredHeight="40">'
+			.. '<Text id="resetCustomiseBtn_text" text="' .. RESET_ALL_LABEL.oui .. '" color="' .. BTN_STYLE.settingsItem.textColor .. '" fontSize="18" width="306" height="40" alignment="MiddleCenter" /></Button>')
 		table.insert(lines, '    </HorizontalLayout>')
 		table.insert(lines, '  </VerticalLayout>')
 		table.insert(lines, '</Panel>')
@@ -3233,6 +3296,10 @@
 	    table.insert(lines, row(cBtn('', "btn_hudScaleDown", "–", "Smaller HUD", 36)
 	        .. cBtn(' id="TokenApplier_hud_scaleBtn"', "btn_hudScaleReset", CUSTOM.scaleLabel(), "HUD size. Click to go back to 100%", 36)
 	        .. cBtn('', "btn_hudScaleUp", "+", "Bigger HUD", 36)))
+	    -- Reset all (#120), pinned to the bottom: the spacer takes up the free space above it
+	    table.insert(lines, '    <Panel flexibleHeight="1" preferredWidth="116" />')
+	    table.insert(lines, row(cBtn(' id="TokenApplier_hud_resetCustomiseBtn"', "btn_resetCustomise", RESET_ALL_LABEL.hud,
+	        "Reset all customisation: selection colour, background, token button layout (and your Custom arrangement) and HUD scale. Click twice to confirm", 116)))
 	    table.insert(lines, '  </VerticalLayout>')
 	    table.insert(lines, '</Panel><!--TokenApplier_hud_customisePanel-->')
 
@@ -3307,6 +3374,10 @@
 		local layW     = isCustom and (HUD_DYN.gridW - 56) or HUD_DYN.gridW
 		local barShow  = (settingsOpen and CUSTOM.open) and "True" or "False"
 		local gridLeft = 128 + HUD_DYN.pad
+		-- Title (#117) so the switch says what it is without reading the tooltip
+		table.insert(lines, '<Text id="TokenApplier_hud_dynLayoutTitle" text="Token button layout" active="' .. barShow .. '" raycastTarget="false"'
+			.. ' color="' .. SETTINGS_TITLE_COLOR .. '" outline="#000000CC" outlineSize="1 -1" fontSize="10" fontStyle="Bold" alignment="MiddleCenter"'
+			.. ' width="' .. HUD_DYN.gridW .. '" height="16" rectAlignment="LowerCenter" offsetXY="' .. (gridLeft + HUD_DYN.gridW / 2) .. ' 225" />')
 		table.insert(lines, '<Button id="TokenApplier_hud_dynLayoutBtn" onClick="' .. g .. '/btn_cycleDynLayout" ' .. btnStyle("settingsItem")
 			.. ' active="' .. barShow .. '" width="' .. layW .. '" height="20" fontSize="9"'
 			.. ' rectAlignment="LowerCenter" offsetXY="' .. (gridLeft + layW / 2) .. ' 204"'
