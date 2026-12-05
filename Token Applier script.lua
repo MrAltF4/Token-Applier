@@ -1,5 +1,5 @@
 -- ==============================================================
---  Token Applier – v1.5.0
+--  Token Applier – v1.6.0
 --  One controller handles any token type via full JSON template
 -- ==============================================================
 
@@ -398,6 +398,14 @@
 
 	local function setHudButtonLook(id, text, styleName)
 	    setButtonLook(UI, id, text, styleName)
+	end
+
+	-- #108: a HUD toggle whose TEXT colour changes (Drag, Set Template I/O) is built twice, an ON copy
+	-- "<id>_on" and an OFF copy "<id>_off" (see toggleCopies in buildHUDXml). A click just swaps which copy
+	-- shows. Recolouring text in place doesn't stick in TTS, which is why these used to rebuild the HUD.
+	local function setHudToggle(id, on)
+	    UI.setAttribute(id .. "_on",  "active", on and "True" or "False")
+	    UI.setAttribute(id .. "_off", "active", on and "False" or "True")
 	end
 
 	-- The parts of the "pressed" look that colours can't do, for a live switch (setButtonLook does the
@@ -1718,8 +1726,7 @@
 			saveState()
 		end
 		UI.setAttribute("TokenApplier_hud_root", "allowDragging", hudDraggable and "true" or "false")
-		setHudButtonLook("TokenApplier_hud_dragToggleBtn", "Drag", hudDraggable and "toggleOn" or "toggleOff")
-		rebuildHUD()   -- see btn_toggleHUD: rebuild so the button's text colour is correct
+		setHudToggle("TokenApplier_hud_dragToggleBtn", hudDraggable)   -- #108: no rebuild
 	end
 
 	function btn_toggleHudPlacement(_, _)
@@ -1729,44 +1736,36 @@
 		else
 			UI.hide("TokenApplier_hud_placementOverlay")
 		end
+		-- #108: no rebuild. Place and Cancel both have white text, so only the colours and label change,
+		-- which setAttribute handles fine (the text-colour quirk never comes up)
 		setHudButtonLook("TokenApplier_hud_placeBtn", hudPlacementMode and "Cancel" or "Place", hudPlacementMode and "toggleOn" or "settingsItem")
-		rebuildHUD()   -- see btn_toggleHUD
 	end
 
+	-- A spot was picked on the placement overlay. #108: the HUD moves in place (like HUD scale) instead
+	-- of a rebuild. Every spot's "+" is always built (id TokenApplier_hud_pos_<id>); the one the HUD is
+	-- now at gets hidden, the others shown.
 	function btn_selectHudPosition(player, _, id)
-		local playerColor = (type(player) == "userdata" and player.color) or player
+		local chosen
 		for _, pos in ipairs(HUD_POSITIONS) do
-			if pos.id == id then
-				hudRootOffsetXY = pos.hudXY
-				break
-			end
+			if pos.id == id then chosen = pos.hudXY break end
 		end
+		if not chosen then return end
+		hudRootOffsetXY  = chosen
 		hudPlacementMode = false
 		if settingsOpen then btn_toggleSettings() end  -- close settings (OUI too) so it doesn't linger
-
-		-- Hide everything before the rebuild fires
-		UI.hide("TokenApplier_hud_root")
-		UI.hide("TokenApplier_hud_core")
-		UI.hide("TokenApplier_hud_minimize")
-		UI.hide("TokenApplier_hud_settings")
-		UI.hide("TokenApplier_hud_setTemplate")
-		UI.hide("TokenApplier_hud_settingsPanel")
-		UI.hide("TokenApplier_hud_off")
-		UI.hide("TokenApplier_hud_restore_tokens")
-		UI.hide("TokenApplier_hud_find_tokens")
-		UI.hide("TokenApplier_hud_debug_ids")
-		UI.hide("TokenApplier_hud_placeBtn")
-		UI.hide("TokenApplier_hud_dragToggleBtn")
-		UI.hide("TokenApplier_hud_opacityBtn")
-		UI.hide("TokenApplier_hud_templateVis")
 		UI.hide("TokenApplier_hud_placementOverlay")
-		UI.hide("TokenApplier_hud_dynPanel")
-		UI.hide("TokenApplier_hud_sizeWarning")
-		UI.hide("TokenApplier_hud_deleteOverlayPanel")
-		UI.hide("TokenApplier_hud_restore")
-
+		setHudButtonLook("TokenApplier_hud_placeBtn", "Place", "settingsItem")
+		for _, pos in ipairs(HUD_POSITIONS) do
+			UI.setAttribute("TokenApplier_hud_pos_" .. pos.id, "active", (pos.hudXY ~= hudRootOffsetXY) and "True" or "False")
+		end
 		saveState()
-		rebuildHUD()
+		-- Wait out a UI write in progress: it would put the old spot back (same as setHudScale)
+		Wait.condition(function()
+			if hudOff or applierDestroyed then return end
+			for _, rid in ipairs({ "TokenApplier_hud_root", "TokenApplier_hud_restore" }) do
+				UI.setAttribute(rid, "offsetXY", CUSTOM.hudXY())
+			end
+		end, function() return not UI.loading end)
 	end
 	
 	function hud_pos_left_bottom(player, _, _)     btn_selectHudPosition(player, nil, "left_bottom")     end
@@ -2054,9 +2053,8 @@
 		else
 			UI.show("TokenApplier_hud_setTemplate")
 		end
-		setHudButtonLook("TokenApplier_hud_templateVis", hideSetTemplate and "O" or "I", hideSetTemplate and "toggleOff" or "toggleOn")
-		rebuildHUD()   -- see btn_toggleHUD
-		rebuildXML()
+		setHudToggle("TokenApplier_hud_templateVis", not hideSetTemplate)   -- #108: no HUD rebuild
+		rebuildXML()   -- the object's own Set Template button (an object rebuild is small, and its colours are always right)
 	end
 	
 	function btn_toggleDropTemplate(_, _)
@@ -3114,6 +3112,21 @@
 	            .. '<Text id="' .. id .. '_text" text="' .. label .. '" color="' .. s.textColor .. '" fontSize="' .. ROW_FONT .. '"'
 	            .. ' width="' .. width .. '" height="' .. ROW_H .. '" horizontalOverflow="Overflow" alignment="MiddleCenter" /></Button>'
 	    end
+	    -- #108: the ON and OFF copies of a toggle whose text colour changes (setHudToggle swaps them).
+	    -- Goes inside a see-through Panel that carries the toggle's own id, position and size, so
+	    -- syncHudSettings shows / hides the pair as one.
+	    local function toggleCopies(id, isOn, onStyle, offStyle, onLabel, offLabel, w, h, fontSize, onClick, tooltip, textExtra)
+	        local out = {}
+	        for _, c in ipairs({ { "_on", onStyle, onLabel, isOn }, { "_off", offStyle, offLabel, not isOn } }) do
+	            local s = BTN_STYLE[c[2]]
+	            out[#out + 1] = '<Button id="' .. id .. c[1] .. '" active="' .. (c[4] and "True" or "False") .. '"'
+	                .. ' width="' .. w .. '" height="' .. h .. '" onClick="' .. g .. '/' .. onClick .. '" '
+	                .. btnStyle(c[2]) .. ' fontSize="' .. fontSize .. '" tooltip="' .. tooltip .. '">'
+	                .. '<Text id="' .. id .. c[1] .. '_text" text="' .. c[3] .. '" color="' .. s.textColor .. '" fontSize="' .. fontSize .. '"'
+	                .. ' width="' .. w .. '" height="' .. h .. '"' .. (textExtra or '') .. ' alignment="MiddleCenter" /></Button>'
+	        end
+	        return table.concat(out)
+	    end
 	    -- Reading order: top row HUD, Opaque; bottom row Place, Drag
 	    table.insert(lines, hudRowBtn("TokenApplier_hud_off", "btn_toggleHUD", "Turn the HUD off (turn it back on from the Token Applier's settings)",
 	        "toggleOn", "HUD", 0, 1))   -- only ever drawn while the HUD is on
@@ -3121,8 +3134,14 @@
 	        uiOpaque and "toggleOn" or "toggleOff", "Opaque", 1, 1))
 	    table.insert(lines, hudRowBtn("TokenApplier_hud_placeBtn", "btn_toggleHudPlacement", "Place HUD: choose a fixed position for the HUD",
 	        hudPlacementMode and "toggleOn" or "settingsItem", hudPlacementMode and "Cancel" or "Place", 0, 0))
-	    table.insert(lines, hudRowBtn("TokenApplier_hud_dragToggleBtn", "btn_toggleHudDraggable", "HUD Drag: allow the HUD to be dragged anywhere on screen",
-	        hudDraggable and "toggleOn" or "toggleOff", "Drag", 1, 0))
+	    -- Drag: ON / OFF copies (#108), same spot as hudRowBtn's column 1, row 0
+	    table.insert(lines, '<Panel id="TokenApplier_hud_dragToggleBtn" active="' .. (settingsOpen and "True" or "False") .. '"'
+	        .. ' rectAlignment="LowerCenter" offsetXY="' .. (-252 + 1 * (ROW_W + ROW_GAP) + ROW_W / 2) .. ' ' .. (150 + 0 * (ROW_H + ROW_GAP)) .. '"'
+	        .. ' width="' .. ROW_W .. '" height="' .. ROW_H .. '" color="#00000000">'
+	        .. toggleCopies("TokenApplier_hud_dragToggleBtn", hudDraggable, "toggleOn", "toggleOff", "Drag", "Drag",
+	            ROW_W, ROW_H, ROW_FONT, "btn_toggleHudDraggable", "HUD Drag: allow the HUD to be dragged anywhere on screen",
+	            ' horizontalOverflow="Overflow"')
+	        .. '</Panel>')
 
 	    -- ── Set Template button (independent) ──
 	    table.insert(lines, '<Button id="TokenApplier_hud_setTemplate"')
@@ -3304,17 +3323,13 @@
 	    table.insert(lines, '</Panel><!--TokenApplier_hud_customisePanel-->')
 
 	    -- ── Set Template button visibility toggle ──
-	    table.insert(lines, '<Button id="TokenApplier_hud_templateVis"')
-	    table.insert(lines, '  active="' .. (settingsOpen and "True" or "False") .. '"')
-	    table.insert(lines, '  rectAlignment="LowerCenter"')
-	    table.insert(lines, '  offsetXY="-103 196"')	-- 18×18 (was 30): left edge on Add Token's (x -112), centred on Set Template's height (190..220)
-	    table.insert(lines, '  width="18" height="18"')
-	    table.insert(lines, '  onClick="' .. g .. '/btn_toggleSetTemplate"')
-	    table.insert(lines, '  ' .. btnStyle(hideSetTemplate and "toggleOff" or "toggleOn"))
-	    table.insert(lines, '  fontSize="8"')
-	    table.insert(lines, '  tooltip="Token Creation: show or hide the Set Template button (O = hidden, I = visible)"')
-	    local tvStyle = BTN_STYLE[hideSetTemplate and "toggleOff" or "toggleOn"]
-		table.insert(lines, '  ><Text id="TokenApplier_hud_templateVis_text" text="' .. (hideSetTemplate and "O" or "I") .. '" color="' .. tvStyle.textColor .. '" fontSize="8" width="18" height="18" alignment="MiddleCenter" /></Button>')
+	    -- ON / OFF copies (#108): I = visible (on), O = hidden (off). 18×18: left edge on Add Token's (x -112),
+	    -- centred on Set Template's height (190..220)
+	    table.insert(lines, '<Panel id="TokenApplier_hud_templateVis" active="' .. (settingsOpen and "True" or "False") .. '"'
+	        .. ' rectAlignment="LowerCenter" offsetXY="-103 196" width="18" height="18" color="#00000000">'
+	        .. toggleCopies("TokenApplier_hud_templateVis", not hideSetTemplate, "toggleOn", "toggleOff", "I", "O", 18, 18, 8,
+	            "btn_toggleSetTemplate", "Token Creation: show or hide the Set Template button (O = hidden, I = visible)")
+	        .. '</Panel>')
 
 	    
 
@@ -3534,9 +3549,10 @@
 		table.insert(lines, '  width="1920" height="1080"')
 		table.insert(lines, '  color="#000000F2">')
 
+		-- Every spot is built; the one the HUD is at starts hidden (#108: btn_selectHudPosition swaps them)
 		for _, pos in ipairs(HUD_POSITIONS) do
-			if pos.hudXY ~= hudRootOffsetXY then
-				table.insert(lines, '  <Button')
+			do
+				table.insert(lines, '  <Button id="TokenApplier_hud_pos_' .. pos.id .. '" active="' .. ((pos.hudXY ~= hudRootOffsetXY) and "True" or "False") .. '"')
 				table.insert(lines, '    onClick="' .. g .. '/hud_pos_' .. pos.id .. '"')
 				table.insert(lines, '    ' .. btnStyle("hudPosition"))
 				table.insert(lines, '    rectAlignment="MiddleCenter"')
