@@ -452,21 +452,9 @@
 		open         = false,       -- customise panel showing (not saved, like settings)
 		selectColor  = "#15AFCC",   -- chosen selection colour (saved)
 		defaultColor = "#15AFCC",
-		presets = {                 -- one-click picks, rainbow order then white (cyan = default); 12 = 2 HUD rows of 6
-			{ name = "Red",    hex = "#E53935" },
-			{ name = "Orange", hex = "#FB8C00" },
-			{ name = "Yellow", hex = "#FDD835" },
-			{ name = "Lime",   hex = "#9CCC2C" },
-			{ name = "Green",  hex = "#43A047" },
-			{ name = "Teal",   hex = "#00897B" },
-			{ name = "Cyan",   hex = "#15AFCC" },
-			{ name = "Blue",   hex = "#1E63D6" },
-			{ name = "Indigo", hex = "#3F51B5" },
-			{ name = "Purple", hex = "#8E24AA" },
-			{ name = "Pink",   hex = "#D81B60" },
-			{ name = "White",  hex = "#FFFFFF" },
-		},
-		hudPanelH = 142,            -- HUD customise panel height (its top = 240 + this)
+		-- HUD customise panel: OVER the settings column (it hides the column's other buttons while open),
+		-- from the bottom of the column up to just under the Customise button: x -252..-132, y 2..206
+		hudPanelH = 204,
 		-- Dynamic button layout (#101): where each modifier button sits, as {column, row} (0-based) in the
 		-- 4×3 grid. Same buttons, only the positions change. Saved as dynLayout.
 		dynLayout  = 1,
@@ -591,10 +579,10 @@
 		return 2 * ((pages > 1 and 122.5 or 112.5) + CUSTOM.bgPad())
 	end
 
-	-- Settings column backdrop height: from below the debug row (y 2) up to the Customise button (236),
-	-- or to the customise panel's top (240 + hudPanelH) while it's open
-	function CUSTOM.settingsBgH(customiseOpen)
-		return (customiseOpen and (240 + CUSTOM.hudPanelH) or 236) - 2 + 2 * CUSTOM.bgPad()
+	-- Settings column backdrop height: from below the debug row (y 2) up to the Customise button (236).
+	-- The same with Customise open: its panel sits over the column instead of above it.
+	function CUSTOM.settingsBgH()
+		return 236 - 2 + 2 * CUSTOM.bgPad()
 	end
 
 	-- Half-strength rim colour for a panel background (nil while Backgrounds is off)
@@ -630,14 +618,11 @@
 		return shade(0) .. "|" .. shade(0.2) .. "|" .. shade(-0.3) .. "|#333333AA"
 	end
 
-	-- One preset swatch button (OUI or HUD). The chosen colour gets a white ring (outline is fine
-	-- here: swatches are fully solid). size = extra size/layout attributes for that UI.
-	function CUSTOM.swatchXml(id, onClick, i, size, ring)
-		local p = CUSTOM.presets[i]
-		local picked = (p.hex == CUSTOM.selectColor)
-		return '<Button id="' .. id .. '" onClick="' .. onClick .. '" tooltip="' .. p.name .. '"'
-			.. ' colors="' .. CUSTOM.buttonColors(p.hex, "FF") .. '" transition="ColorTint" roundEdges="true" ' .. size
-			.. (picked and (' outline="#FFFFFF" outlineSize="' .. ring .. '"') or '') .. ' />'
+	-- The selection colour button (OUI or HUD, #119): filled with the current colour; a click opens TTS's
+	-- own colour picker. size = the size/layout attributes for that UI.
+	function CUSTOM.colourBtnXml(onClick, size)
+		return '<Button onClick="' .. onClick .. '" tooltip="Selection colour: click to pick a colour"'
+			.. ' colors="' .. CUSTOM.buttonColors(CUSTOM.selectColor, "FF") .. '" transition="ColorTint" roundEdges="true" ' .. size .. ' />'
 	end
 
 	-- Puts the chosen colour into the selected-slot styles (history + token panel), then re-applies
@@ -1614,9 +1599,10 @@
 	-- instant = true: hide WITHOUT the Shrink animation (setAttribute "active"). Used on restore while
 	-- the HUD is still hidden, so a panel left "open" is gone before anyone sees it shrink away.
 	local function syncHudSettings(instant)
-		local ids = { "TokenApplier_hud_settingsPanel", "TokenApplier_hud_off", "TokenApplier_hud_placeBtn",
-			"TokenApplier_hud_dragToggleBtn", "TokenApplier_hud_opacityBtn", "TokenApplier_hud_templateVis",
-			"TokenApplier_hud_debugToggle", "TokenApplier_hud_customiseToggle" }
+		local ids = { "TokenApplier_hud_templateVis", "TokenApplier_hud_customiseToggle" }
+		-- The settings column under the Customise button: the Customise panel takes its place while open
+		local columnIds = { "TokenApplier_hud_settingsPanel", "TokenApplier_hud_off", "TokenApplier_hud_placeBtn",
+			"TokenApplier_hud_dragToggleBtn", "TokenApplier_hud_opacityBtn", "TokenApplier_hud_debugToggle" }
 		-- Debug buttons: only while settings AND the Debug toggle are on (#99)
 		local debugIds = { "TokenApplier_hud_restore_tokens", "TokenApplier_hud_find_tokens", "TokenApplier_hud_debug_ids" }
 		local function setShown(id, on)
@@ -1628,8 +1614,10 @@
 			elseif instant then UI.setAttribute(id, "active", "False")
 			else UI.hide(id) end
 		end
+		local column = settingsOpen and not CUSTOM.open
 		for _, id in ipairs(ids) do setShown(id, settingsOpen) end
-		for _, id in ipairs(debugIds) do setShown(id, settingsOpen and debugOpen) end
+		for _, id in ipairs(columnIds) do setShown(id, column) end
+		for _, id in ipairs(debugIds) do setShown(id, column and debugOpen) end
 		setShown("TokenApplier_hud_customisePanel", settingsOpen and CUSTOM.open)
 		-- Layout switch + Arrange (#101): only with the customise panel open (Arrange: only on Custom)
 		setShown("TokenApplier_hud_dynLayoutBtn", settingsOpen and CUSTOM.open)
@@ -1800,8 +1788,6 @@
 			if CUSTOM.open then   -- closing settings closes the customise panel too
 				CUSTOM.open = false
 				self.UI.hide("customisePanel")
-				-- and the HUD settings backdrop drops back to its normal height (it was left tall)
-				if CUSTOM.bgOn() then UI.setAttribute("TokenApplier_hud_settingsBg", "height", CUSTOM.settingsBgH(false)) end
 				setButtonLook(self.UI, "customiseToggleBtn", nil, "settingsItem")   -- pop the button back out
 				setPressedExtras(self.UI, "customiseToggleBtn", false, 2)
 				setHudButtonLook("TokenApplier_hud_customiseToggle", nil, "settingsItem")
@@ -1840,18 +1826,22 @@
 		UI.setAttribute("TokenApplier_hud_debugToggle", "tooltip", tip)
 	end
 
-	-- Customise panel (1.4.3): opened from settings. Rebuilds like the other toggles.
-	-- Updates in place, no rebuild (like Debug above)
+	-- Customise panel (1.4.3): opened from settings. Updates in place, no rebuild (like Debug above).
+	-- On the HUD it takes the settings column's place, so Delete / Move History (whose buttons it hides)
+	-- end when it opens: customising and editing history never happen at once.
 	function btn_toggleCustomise(_, _)
 		CUSTOM.open = not CUSTOM.open
 		local style = CUSTOM.open and "pressed" or "settingsItem"
+		if CUSTOM.open then
+			setHistoryEditMode(false)
+			if MOVE.on then MOVE.stop() end
+		end
 		-- Object: the customise panel
 		if CUSTOM.open then self.UI.show("customisePanel") else self.UI.hide("customisePanel") end
 		setButtonLook(self.UI, "customiseToggleBtn", nil, style)
 		setPressedExtras(self.UI, "customiseToggleBtn", CUSTOM.open, 2)
-		-- HUD: the customise panel (syncHudSettings), the settings backdrop's height, the button look
+		-- HUD: the customise panel in, the settings column out (or back), then the button look
 		if hudVisible then syncHudSettings() end
-		if CUSTOM.bgOn() then UI.setAttribute("TokenApplier_hud_settingsBg", "height", CUSTOM.settingsBgH(CUSTOM.open)) end
 		setHudButtonLook("TokenApplier_hud_customiseToggle", nil, style)
 		setPressedExtras(UI, "TokenApplier_hud_customiseToggle", CUSTOM.open, 1)
 		if not CUSTOM.open then ARRANGE.stop() end   -- closing customise ends arranging (its button lives there)
@@ -1867,21 +1857,18 @@
 		rebuildHUD()
 	end
 
-	-- A preset swatch. The swatch ids end in _<preset number> (OUI "selColor_3", HUD "TokenApplier_hud_selColor_3").
-	function btn_selectColorPreset(player, _, id)
-		local p = CUSTOM.presets[tonumber(tostring(id):match("selColor_(%d+)$") or "")]
-		if p then setSelectColor(p.hex) end
-	end
-
-	-- The hex box: typed colour applied when the player presses Enter or clicks away.
-	-- Not a colour → tell that player and put the box back.
-	function btn_selectColorHex(player, value, _)
-		local hex = CUSTOM.cleanHex(value)
-		if hex then setSelectColor(hex) return end
-		local color = (type(player) == "userdata" and player.color) or nil
-		if color then printToColor("Not a colour: \"" .. tostring(value) .. "\". Use a hex code like #15AFCC.", color, { 1, 0.6, 0.3 }) end
-		rebuildXML()
-		rebuildHUD()
+	-- The colour button (#119): opens TTS's own colour picker for the player who clicked, starting on the
+	-- current colour (same call as the Editable Stamp mod). Picking a colour applies it.
+	function btn_pickSelectColor(player, _, _)
+		local ply = (type(player) == "string") and Player[player] or player
+		if not (ply and ply.showColorDialog) then return end
+		local h = CUSTOM.selectColor
+		local start = Color(tonumber(h:sub(2, 3), 16) / 255, tonumber(h:sub(4, 5), 16) / 255, tonumber(h:sub(6, 7), 16) / 255)
+		ply.showColorDialog(start, function(color)
+			if type(color) ~= "table" and type(color) ~= "userdata" then return end
+			local function byte(v) return math.max(0, math.min(255, math.floor((tonumber(v) or 0) * 255 + 0.5))) end
+			setSelectColor(string.format("#%02X%02X%02X", byte(color.r), byte(color.g), byte(color.b)))
+		end)
 	end
 
 	-- Back to the shipped cyan
@@ -2526,7 +2513,7 @@
 		table.insert(lines, '</Panel>')
 
 		-- ── Customise (1.4.3): button above Token Creation; panel above it, in the space left of Add Token ──
-		--   Customise button  x -684..-468  y -222..-258      Customise panel  x -684..-236  y 40..-218
+		--   Customise button  x -684..-468  y -222..-258      Customise panel  x -684..-236  y 6..-218
 		local cusStyle = CUSTOM.open and "pressed" or "settingsItem"   -- pressed in while its panel is open
 		table.insert(lines, '<Button id="customiseToggleBtn" onClick="btn_toggleCustomise"')
 		table.insert(lines, '  active="' .. (settingsOpen and "True" or "False") .. '"')
@@ -2537,19 +2524,13 @@
 
 		table.insert(lines, '<Panel id="customisePanel"')
 		table.insert(lines, '  active="' .. ((settingsOpen and CUSTOM.open) and "True" or "False") .. '"')
-		table.insert(lines, '  position="-460 -89 -20" rotation="0 0 0" width="448" height="258"')
+		table.insert(lines, '  position="-460 -106 -20" rotation="0 0 0" width="448" height="224"')
 		table.insert(lines, '  color="' .. op(SETTINGS_PANEL_COLOR) .. '">')
 		table.insert(lines, '  <VerticalLayout spacing="6" padding="8 8 8 8" childAlignment="UpperCenter" childForceExpandHeight="false">')
 		table.insert(lines, '    <Text text="Selection colour" color="' .. SETTINGS_TITLE_COLOR .. '" fontSize="14" fontStyle="Bold" alignment="MiddleCenter" preferredWidth="432" preferredHeight="20" />')
-		table.insert(lines, '    <HorizontalLayout spacing="6" childAlignment="MiddleCenter" childForceExpandWidth="false" preferredHeight="28">')
-		for i = 1, #CUSTOM.presets do
-			table.insert(lines, '      ' .. CUSTOM.swatchXml('selColor_' .. i, 'btn_selectColorPreset', i, 'preferredWidth="28" preferredHeight="28"', "2 2"))
-		end
-		table.insert(lines, '    </HorizontalLayout>')
+		-- [the colour itself, opens TTS's colour picker (#119)][Reset]: 200 + 100 + 6 = 306, like the rows below
 		table.insert(lines, '    <HorizontalLayout spacing="6" childAlignment="MiddleCenter" childForceExpandWidth="false" preferredHeight="40">')
-		table.insert(lines, '      <InputField id="selColorHex" onEndEdit="btn_selectColorHex" text="' .. CUSTOM.selectColor .. '"'
-			.. ' characterLimit="7" fontSize="20" color="#FFFFFF" textColor="#10141E" placeholder="#15AFCC"'
-			.. ' tooltip="Type a colour as a hex code (e.g. #15AFCC), then press Enter" preferredWidth="200" preferredHeight="40" />')
+		table.insert(lines, '      ' .. CUSTOM.colourBtnXml('btn_pickSelectColor', 'preferredWidth="200" preferredHeight="40"'))
 		table.insert(lines, '      <Button onClick="btn_selectColorReset" ' .. btnStyle("settingsItem") .. ' fontSize="18" tooltip="Back to the default cyan" preferredWidth="100" preferredHeight="40">'
 			.. '<Text text="Reset" color="' .. BTN_STYLE.settingsItem.textColor .. '" fontSize="18" width="100" height="40" alignment="MiddleCenter" /></Button>')
 		table.insert(lines, '    </HorizontalLayout>')
@@ -2881,7 +2862,7 @@
 	    -- Settings column (only while settings are open): x -252..-132, debug row up to the Customise
 	    -- button, or the customise panel while that's open (btn_toggleSettings shrinks it live on close)
 	    table.insert(lines, CUSTOM.bgXml("TokenApplier_hud_settingsBg", "LowerCenter", -192, bgBase,
-	        120 + 2 * BGM, CUSTOM.settingsBgH(CUSTOM.open), 'active="' .. (settingsOpen and "True" or "False") .. '"'))
+	        120 + 2 * BGM, CUSTOM.settingsBgH(), 'active="' .. (settingsOpen and "True" or "False") .. '"'))
 
 	    -- Move History (#104): yellow frame around the history grid (x -112.5..112.5, y 29..142) while Move is on
 	    table.insert(lines, MOVE.areaXml('id="TokenApplier_hud_moveFrame" rectAlignment="LowerCenter" offsetXY="0 25" active="' .. (MOVE.on and "True" or "False") .. '"',
@@ -3212,8 +3193,8 @@
 	    table.insert(lines, '  tooltip="' .. (debugOpen and "Debug: ON. Click to hide the debug buttons" or "Debug: OFF. Click to show the debug buttons") .. '">')
 	    table.insert(lines, '  <Text id="TokenApplier_hud_debugToggle_text" text="Debug" color="' .. BTN_STYLE[hDbgStyle].textColor .. '" offsetXY="0 ' .. (debugOpen and -1 or 0) .. '" fontSize="9" width="42" height="26" horizontalOverflow="Overflow" alignment="MiddleCenter" /></Button>')
 
-	    -- ── Customise (1.4.3): button right above the Token History panel; its panel opens above that ──
-	    --   Customise button  x -252..-132  y 210..236        Customise panel  x -252..-132  y 240..382 (CUSTOM.hudPanelH)
+	    -- ── Customise (1.4.3): button at the top of the settings column; its panel replaces the column below it ──
+	    --   Customise button  x -252..-132  y 210..236        Customise panel  x -252..-132  y 2..206, over the column
 	    local hCusStyle = CUSTOM.open and "pressed" or "settingsItem"   -- pressed in while its panel is open
 	    table.insert(lines, '<Button id="TokenApplier_hud_customiseToggle"')
 	    table.insert(lines, '  active="' .. (settingsOpen and "True" or "False") .. '"')
@@ -3222,41 +3203,36 @@
 	    table.insert(lines, '  tooltip="Customise: look and feel options (selection colour, ...)">')
 	    table.insert(lines, '  <Text id="TokenApplier_hud_customiseToggle_text" text="Customise" color="' .. BTN_STYLE[hCusStyle].textColor .. '" offsetXY="0 ' .. (CUSTOM.open and -1 or 0) .. '" fontSize="9" width="120" height="26" horizontalOverflow="Overflow" alignment="MiddleCenter" /></Button>')
 
+	    -- Over the settings column, under the Customise button (x -252..-132, y 2..206): while it's open the
+	    -- column's other buttons hide (syncHudSettings), so the HUD never grows upwards. A titled section per
+	    -- option, every control 116 wide; the space left at the bottom is for future options.
 	    table.insert(lines, '<Panel id="TokenApplier_hud_customisePanel"')
 	    table.insert(lines, '  active="' .. ((settingsOpen and CUSTOM.open) and "True" or "False") .. '"')
-	    table.insert(lines, '  rectAlignment="LowerCenter" offsetXY="-192 240" width="120" height="' .. CUSTOM.hudPanelH .. '" color="#00000000">')
+	    table.insert(lines, '  rectAlignment="LowerCenter" offsetXY="-192 2" width="120" height="' .. CUSTOM.hudPanelH .. '" color="#00000000">')
 	    table.insert(lines, '  ' .. roundedPanelBg(120, CUSTOM.hudPanelH, op(SETTINGS_PANEL_COLOR), CUSTOM.panelRimColor()))
-	    table.insert(lines, '  <VerticalLayout spacing="4" padding="2 2 2 4" childAlignment="UpperCenter" childForceExpandHeight="false">')
-	    table.insert(lines, '    <Text text="Selection colour" color="' .. SETTINGS_TITLE_COLOR .. '" fontSize="10" fontStyle="Bold" alignment="MiddleCenter" preferredWidth="116" preferredHeight="12" />')
-	    table.insert(lines, '    <GridLayout cellSize="16 16" spacing="4 4" startCorner="UpperLeft" startAxis="Horizontal" childAlignment="UpperLeft" preferredWidth="116" preferredHeight="36">')
-	    for i = 1, #CUSTOM.presets do
-	        table.insert(lines, '      ' .. CUSTOM.swatchXml('TokenApplier_hud_selColor_' .. i, g .. '/btn_selectColorPreset', i, 'width="16" height="16"', "1 1"))
+	    table.insert(lines, '  <VerticalLayout spacing="4" padding="2 2 6 4" childAlignment="UpperCenter" childForceExpandHeight="false">')
+	    local function title(text)
+	        return '    <Text text="' .. text .. '" color="' .. SETTINGS_TITLE_COLOR .. '" fontSize="10" fontStyle="Bold" alignment="MiddleCenter" preferredWidth="116" preferredHeight="16" />'
 	    end
-	    table.insert(lines, '    </GridLayout>')
-	    table.insert(lines, '    <HorizontalLayout spacing="4" childAlignment="MiddleCenter" childForceExpandWidth="false" preferredHeight="26">')   -- 26: an InputField keeps ~13px padding; at 22 its text was cut off
-	    table.insert(lines, '      <InputField id="TokenApplier_hud_selColorHex" onEndEdit="' .. g .. '/btn_selectColorHex" text="' .. CUSTOM.selectColor .. '"'
-	        .. ' characterLimit="7" fontSize="9" color="#FFFFFF" textColor="#10141E" placeholder="#15AFCC"'
-	        .. ' tooltip="Type a colour as a hex code (e.g. #15AFCC), then press Enter" preferredWidth="62" preferredHeight="26" />')
-	    table.insert(lines, '      <Button onClick="' .. g .. '/btn_selectColorReset" ' .. btnStyle("settingsItem") .. ' fontSize="9" tooltip="Back to the default cyan" preferredWidth="50" preferredHeight="26">'
-	        .. '<Text text="Reset" color="' .. BTN_STYLE.settingsItem.textColor .. '" fontSize="9" width="50" height="26" alignment="MiddleCenter" /></Button>')
-	    table.insert(lines, '    </HorizontalLayout>')
-	    -- Backgrounds row (#100): label + one button that cycles 0% / 50% / 100%
-	    table.insert(lines, '    <HorizontalLayout spacing="4" childAlignment="MiddleCenter" childForceExpandWidth="false" preferredHeight="22">')
-	    table.insert(lines, '      <Text text="Background" color="' .. SETTINGS_TITLE_COLOR .. '" fontSize="9" fontStyle="Bold" alignment="MiddleLeft" preferredWidth="62" preferredHeight="22" />')
-	    table.insert(lines, '      <Button onClick="' .. g .. '/btn_cycleBackground" ' .. btnStyle("settingsItem") .. ' fontSize="9" tooltip="Fill the see-through gaps behind the HUD: 0% / 50% / 100% (click to cycle)" preferredWidth="50" preferredHeight="22">'
-	        .. '<Text text="' .. CUSTOM.bgLevels[CUSTOM.bg].label .. '" color="' .. BTN_STYLE.settingsItem.textColor .. '" fontSize="9" width="50" height="22" alignment="MiddleCenter" /></Button>')
-	    table.insert(lines, '    </HorizontalLayout>')
-	    -- HUD scale row (#40): [–][100%][+], the % resets to 100%. 36 + 20 + 28 + 20 + 3 gaps of 4 = 116
-	    local function scaleBtn(id, fn, label, tip, w)
+	    local function cBtn(id, fn, label, tip, w)
 	        return '      <Button' .. id .. ' onClick="' .. g .. '/' .. fn .. '" ' .. btnStyle("settingsItem") .. ' fontSize="9" tooltip="' .. tip .. '" preferredWidth="' .. w .. '" preferredHeight="22">'
-	            .. '<Text' .. (id ~= "" and ' id="TokenApplier_hud_scaleBtn_text"' or '') .. ' text="' .. label .. '" color="' .. BTN_STYLE.settingsItem.textColor .. '" fontSize="9" width="' .. w .. '" height="22" horizontalOverflow="Overflow" alignment="MiddleCenter" /></Button>'
+	            .. '<Text' .. (id ~= "" and (' id="' .. id:match('id="([^"]+)"') .. '_text"') or '') .. ' text="' .. label .. '" color="' .. BTN_STYLE.settingsItem.textColor .. '" fontSize="9" width="' .. w .. '" height="22" horizontalOverflow="Overflow" alignment="MiddleCenter" /></Button>'
 	    end
-	    table.insert(lines, '    <HorizontalLayout spacing="4" childAlignment="MiddleCenter" childForceExpandWidth="false" preferredHeight="22">')
-	    table.insert(lines, '      <Text text="Scale" color="' .. SETTINGS_TITLE_COLOR .. '" fontSize="9" fontStyle="Bold" alignment="MiddleLeft" preferredWidth="36" preferredHeight="22" />')
-	    table.insert(lines, scaleBtn('', "btn_hudScaleDown", "–", "Smaller HUD", 20))
-	    table.insert(lines, scaleBtn(' id="TokenApplier_hud_scaleBtn"', "btn_hudScaleReset", CUSTOM.scaleLabel(), "HUD size. Click to go back to 100%", 28))
-	    table.insert(lines, scaleBtn('', "btn_hudScaleUp", "+", "Bigger HUD", 20))
-	    table.insert(lines, '    </HorizontalLayout>')
+	    local function row(inner)
+	        return '    <HorizontalLayout spacing="4" childAlignment="MiddleCenter" childForceExpandWidth="false" preferredHeight="22">' .. inner .. '</HorizontalLayout>'
+	    end
+	    -- Selection colour (#102, #119): [the colour itself, opens TTS's colour picker][Reset]
+	    table.insert(lines, title("Selection colour"))
+	    table.insert(lines, row(CUSTOM.colourBtnXml(g .. '/btn_pickSelectColor', 'preferredWidth="80" preferredHeight="22"')
+	        .. cBtn('', "btn_selectColorReset", "Reset", "Back to the default cyan", 32)))
+	    -- Background (#100): one button that cycles 0% / 50% / 100%
+	    table.insert(lines, title("Background"))
+	    table.insert(lines, row(cBtn('', "btn_cycleBackground", CUSTOM.bgLevels[CUSTOM.bg].label, "Fill the see-through gaps behind the HUD: 0% / 50% / 100% (click to cycle)", 116)))
+	    -- HUD scale (#40): [–][100%][+], the % resets to 100%. 36 × 3 + 2 gaps of 4 = 116
+	    table.insert(lines, title("HUD scale"))
+	    table.insert(lines, row(cBtn('', "btn_hudScaleDown", "–", "Smaller HUD", 36)
+	        .. cBtn(' id="TokenApplier_hud_scaleBtn"', "btn_hudScaleReset", CUSTOM.scaleLabel(), "HUD size. Click to go back to 100%", 36)
+	        .. cBtn('', "btn_hudScaleUp", "+", "Bigger HUD", 36)))
 	    table.insert(lines, '  </VerticalLayout>')
 	    table.insert(lines, '</Panel><!--TokenApplier_hud_customisePanel-->')
 
