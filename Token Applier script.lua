@@ -1,5 +1,5 @@
 -- ==============================================================
---  Token Applier – v1.6.1
+--  Token Applier – v1.6.2
 --  One controller handles any token type via full JSON template
 -- ==============================================================
 
@@ -9,26 +9,29 @@
 
 -- ──────────────────────────────────────────────────────────────
 --  OTHER CONSTANTS
+--  All in one table, CFG: Lua allows only 200 top-level locals per script, and the
+--  script hit that limit in v1.6.1. One table = one local, however many settings it holds.
 -- ──────────────────────────────────────────────────────────────
-	local FLOAT_HEIGHT_LOW  = 5.0
-	local HEIGHT_STEP       = 0.5
-	local FOLLOW_INTERVAL   = 0.2
-	local SPREAD_RADIUS_DEFAULT = 1.0
-	local MAX_TOKENS        = 6
-	local SCALE_STEP        = 0.1
-	local RADIUS_STEP       = 0.5
-	local GRACE_PERIOD      = 2.0
-	local HEAL_RADIUS       = 0.2
-	local HISTORY_SLOTS     = 8    -- slots visible per page (the 2×4 grid)
-	local HISTORY_MAX       = 32   -- total history entries kept (4 pages of 8)
-	local HISTORY_PAGES     = HISTORY_MAX / HISTORY_SLOTS   -- 4; if this changes, add matching btn_historyPage_N handlers
-	local DROP_EJECT_OFFSET = 3.5
-	local PICKUP_HEIGHT_BOOST = 50.0
-	local PICKUP_SCALE_SHRINK = 0.01
-	local TOKEN_TAG         = "TokenApplier_Token"   -- every token we spawn carries this tag (see TOKEN STAMPING)
+	local CFG = {}
+	CFG.FLOAT_HEIGHT_LOW  = 5.0
+	CFG.HEIGHT_STEP       = 0.5
+	CFG.FOLLOW_INTERVAL   = 0.2
+	CFG.SPREAD_RADIUS_DEFAULT = 1.0
+	CFG.MAX_TOKENS        = 6
+	CFG.SCALE_STEP        = 0.1
+	CFG.RADIUS_STEP       = 0.5
+	CFG.GRACE_PERIOD      = 2.0
+	CFG.HEAL_RADIUS       = 0.2
+	CFG.HISTORY_SLOTS     = 8    -- slots visible per page (the 2×4 grid)
+	CFG.HISTORY_MAX       = 32   -- total history entries kept (4 pages of 8)
+	CFG.HISTORY_PAGES     = CFG.HISTORY_MAX / CFG.HISTORY_SLOTS   -- 4; if this changes, add matching btn_historyPage_N handlers
+	CFG.DROP_EJECT_OFFSET = 3.5
+	CFG.PICKUP_HEIGHT_BOOST = 50.0
+	CFG.PICKUP_SCALE_SHRINK = 0.01
+	CFG.TOKEN_TAG         = "TokenApplier_Token"   -- every token we spawn carries this tag (see TOKEN STAMPING)
 
 -- HUD CONSTANTS
-	local HUD_POSITIONS = {
+	CFG.HUD_POSITIONS = {
 	                             -- LowerCentre        MiddleCentre         X-LR Y-UD
 		{ id="top_left",        hudXY="-700 850",  btnXY="-700 375"  },
 		{ id="top_center",      hudXY="0 800",     btnXY="0 300"     },
@@ -41,41 +44,41 @@
 
 
 	}
-	local REMOVE_ALL_LABEL    = "X Remove All Tokens from Model"   -- plain X matches "X Clear History" (🗑 doesn't render in TTS)
-	local REMOVE_ALL_STYLE    = "cautionStrong"  -- normal state: same striking gold as Clear All History (both remove everything)
-	local REMOVE_ARMED_STYLE  = "hudRemove"      -- "Sure?" state: red, so the change pops
-	local CLEAR_HISTORY_LABEL = "X Clear All History"
-	local CLEAR_HISTORY_STYLE = "cautionStrong"  -- normal: striking gold (only visible while Edit History is live)
-	local EDIT_OFF_STYLE      = "settingsItem"   -- Edit History button: grey like the other settings
-	local EDIT_ON_STYLE       = "pressed"        -- "Stop Editing History": pressed in (it opened a mode), see setPressedLook
+	CFG.REMOVE_ALL_LABEL    = "X Remove All Tokens from Model"   -- plain X matches "X Clear History" (🗑 doesn't render in TTS)
+	CFG.REMOVE_ALL_STYLE    = "cautionStrong"  -- normal state: same striking gold as Clear All History (both remove everything)
+	CFG.REMOVE_ARMED_STYLE  = "hudRemove"      -- "Sure?" state: red, so the change pops
+	CFG.CLEAR_HISTORY_LABEL = "X Clear All History"
+	CFG.CLEAR_HISTORY_STYLE = "cautionStrong"  -- normal: striking gold (only visible while Edit History is live)
+	CFG.EDIT_OFF_STYLE      = "settingsItem"   -- Edit History button: grey like the other settings
+	CFG.EDIT_ON_STYLE       = "pressed"        -- "Stop Editing History": pressed in (it opened a mode), see setPressedLook
 	-- Settings groups (#90): grey, so standard settings don't draw the eye like yellow did
-	local SETTINGS_PANEL_COLOR = "#1C1F28F2"     -- background of the Token History / HUD groups
-	local SETTINGS_TITLE_COLOR = "#AFC1D8"       -- group titles ("Token History", "Token Creation")
+	CFG.SETTINGS_PANEL_COLOR = "#1C1F28F2"     -- background of the Token History / HUD groups
+	CFG.SETTINGS_TITLE_COLOR = "#AFC1D8"       -- group titles ("Token History", "Token Creation")
 	-- Line up / Radial toggle (dynamic panel). The label names what a click switches TO, with a symbol.
 	-- One style for both states (same as the other dynamic buttons), so only the text ever changes live.
-	local LINEUP = {
+	CFG.LINEUP = {
 		style = "dynMod",
 		-- (⨀ doesn't draw in TTS's font; ⊙ and ○ both do, ⊙ chosen as it reads as a symbol, not a letter)
 		hud   = { [true] = "⊙ Radial Arrangement",  [false] = "— Line Up Arrangement" },    -- key = the model is currently in line-up mode
 		oui   = { [true] = "⊙\nRadial", [false] = "—\nLine up" },   -- OUI button is a 60px square: short label, symbol on top
 	}
 	-- Opaque toggle hover text, by current state (OUI + HUD); the toggle rebuilds both UIs, so it stays right
-	local OPAQUE_TOOLTIP = {
+	CFG.OPAQUE_TOOLTIP = {
 		[true]  = "Opaque: ON. Click to make backgrounds see-through again (object + HUD)",
 		[false] = "Opaque: OFF. Click to make every background fully solid (object + HUD)",
 	}
-	local CLEAR_ARMED_STYLE   = "danger"         -- "Sure?" state: red
-	local HUD_CLEAR_LABEL     = "X Clear All History"     -- HUD wording for the same buttons
-	local HUD_EDIT_OFF_LABEL  = "Delete History"   -- (was "Edit History": now there's Move History too, #104)
-	local HUD_EDIT_ON_LABEL   = "←Stop Deleting"
-	local MOVE_LABEL          = { [false] = "Move History", [true] = "←Stop Moving" }   -- #104, both UIs
-	local REMOVE_CONFIRM_TIME = 3.0   -- seconds the "Sure? Click again" state waits for the second click
+	CFG.CLEAR_ARMED_STYLE   = "danger"         -- "Sure?" state: red
+	CFG.HUD_CLEAR_LABEL     = "X Clear All History"     -- HUD wording for the same buttons
+	CFG.HUD_EDIT_OFF_LABEL  = "Delete History"   -- (was "Edit History": now there's Move History too, #104)
+	CFG.HUD_EDIT_ON_LABEL   = "←Stop Deleting"
+	CFG.MOVE_LABEL          = { [false] = "Move History", [true] = "←Stop Moving" }   -- #104, both UIs
+	CFG.REMOVE_CONFIRM_TIME = 3.0   -- seconds the "Sure? Click again" state waits for the second click
 
 -- TEMPLATE SIZE / HISTORY DISPLAY CONSTANTS
-	local SIZE_LARGE        = 5000    -- template JSON bytes above this = "large" (yellow warning)
-	local SIZE_MASSIVE      = 20000   -- above this = "massive" (red warning)
-	local SIZE_BADGE_COLOR  = { large = "#E6C619", massive = "#D93030" }   -- history slot badge colours
-	local NAME_ONLY_TYPES   = { Custom_Token = true }   -- types whose history slot shows the name instead of the image WHEN TINTED (white silhouettes)
+	CFG.SIZE_LARGE        = 5000    -- template JSON bytes above this = "large" (yellow warning)
+	CFG.SIZE_MASSIVE      = 20000   -- above this = "massive" (red warning)
+	CFG.SIZE_BADGE_COLOR  = { large = "#E6C619", massive = "#D93030" }   -- history slot badge colours
+	CFG.NAME_ONLY_TYPES   = { Custom_Token = true }   -- types whose history slot shows the name instead of the image WHEN TINTED (white silhouettes)
 
 -- ──────────────────────────────────────────────────────────────
 --  STATE VARIABLES
@@ -86,7 +89,7 @@
 	local templateJSON      = nil
 	local templateScale     = nil
 	local previewGUID       = nil
-	local PREVIEW_HEIGHT    = 1.0
+	CFG.PREVIEW_HEIGHT    = 1.0
 	local lastSelectedGUID  = nil
 	local selectedTokenGUID = nil
 	local followLoopRunning     = false
@@ -112,7 +115,7 @@
 	local hudDraggable 			= false
 	local hudRootOffsetXY 		= "-400 2"
 	local hudPlacementMode 		= false
-	local defaultScaleOffset 	= -0.1   -- offset from template scale applied when a token spawns (in SCALE_STEP increments)
+	local defaultScaleOffset 	= -0.1   -- offset from template scale applied when a token spawns (in CFG.SCALE_STEP increments)
 	local applierDestroyed 		= false  -- set by onDestroy; stops our loops so a deleted Applier can't fight a new one
 	local myGUID 				= nil    -- this Applier's GUID, cached in onLoad (still readable after deletion)
 	local showTemplatePreview 	= false  -- spawn a copy of image-less templates next to the TA (OUI setting, off by default)
@@ -319,7 +322,7 @@
 			textColor  = "#AAAAAA",
 			transition = "ColorTint",
 		},
-		-- (Line up / Radial now uses dynMod for both states, see LINEUP; the old yellow styles are gone)
+		-- (Line up / Radial now uses dynMod for both states, see CFG.LINEUP; the old yellow styles are gone)
 		-- ── 1.4.2 shared look (TEST on a few HUD buttons first, see btnStyle) ──
 		-- One navy palette like LCT's HUD. A style with an `outline` also gets a thin
 		-- lighter border and rounded edges (`round = true` gives rounded edges alone).
@@ -393,26 +396,77 @@
 --  every player's copy gets it. Grey spectators get no copy: they can't select models.
 -- ──────────────────────────────────────────────────────────────
 
+	-- ── VIEW (#58 stage 2): whose settings ──
+	-- A "viewer" is something that shows the UI: the object's own UI ("OUI") or one player's HUD copy
+	-- (their colour). Each viewer has its OWN look and state: settings open, Customise, selection colour,
+	-- Opaque, background, button layout, HUD scale, position, minimised, history page, Delete / Move mode...
+	-- (the list is VIEW.FIELDS, after ARRANGE). History, tokens and the template stay shared by everyone.
+	--
+	-- How: the normal variables (settingsOpen, CUSTOM.bg, historyPage...) hold ONE viewer's values at a
+	-- time. VIEW.run(viewer, fn) swaps that viewer's values in, runs fn, and swaps back. Every button click
+	-- runs this way for the viewer that was clicked (VIEW.dispatch), so the old code works unchanged and
+	-- only ever touches the clicker's settings. While it runs, HUD.* only reaches the clicker's copy and
+	-- OUI.* only works when the clicker is the object. Outside any run the variables hold the OUI's values.
+	--
+	-- Refreshes that every viewer needs (history, token panel) are wrapped with VIEW.all, which repeats
+	-- them once per viewer with that viewer's settings. VIEW.everyone = shared UI (no per-viewer values),
+	-- written once to every viewer. Rule for new code: per-viewer values go in VIEW.FIELDS; refreshes
+	-- of shared data are wrapped with VIEW.all or VIEW.everyone. Never write per-colour code.
+	local VIEW = {
+		current   = nil,     -- viewer the running code is for ("OUI" / colour); nil = everyone
+		loaded    = "OUI",   -- whose values the normal variables hold right now
+		states    = {},      -- [key] = a viewer's values; key = "OUI", "steam_<Steam ID>" or "seat_<colour>"
+		seed      = nil,     -- the values a player's first HUD starts with (set by VIEW.init in onLoad)
+		eachDepth = 0,       -- > 0 while VIEW.each is going round the viewers
+		look      = nil,     -- selection colour + Opaque that BTN_STYLE was last coloured for
+		saved     = nil,     -- players' saved settings, from loadState until VIEW.init takes them
+		FIELDS    = {},      -- { name, get, set } per per-viewer value (filled in after ARRANGE)
+	}
+
+	-- The object's own UI, through the same gate: only updated when the code runs for the object
+	-- (or for everyone). Use OUI.* instead of self.UI.* for live updates; self.UI.setXml stays as it is.
+	local OUI = {}
+	function OUI.on() return VIEW.current == nil or VIEW.current == "OUI" end
+	function OUI.setAttribute(id, attr, value) if OUI.on() then self.UI.setAttribute(id, attr, value) end end
+	function OUI.show(id) if OUI.on() then self.UI.show(id) end end
+	function OUI.hide(id) if OUI.on() then self.UI.hide(id) end end
+	function OUI.getAttribute(id, attr) return self.UI.getAttribute(id, attr) end
+
 	-- HUD.copies: the colours that have a copy in the screen UI right now (set by rebuildHUD)
-	local HUD = { copies = {} }
+	-- HUD.owners: [colour] = the VIEW key (player) that colour's copy was built for
+	local HUD = { copies = {}, owners = {}, none = {} }
 
 	function HUD.copyId(id, colour)
 		return id .. "__" .. colour
 	end
 
+	function HUD.has(colour)
+		for _, c in ipairs(HUD.copies) do if c == colour then return true end end
+		return false
+	end
+
+	-- The copies the running code may touch: all of them (everyone), none (the object), or the viewer's own
+	function HUD.targets()
+		local cur = VIEW.current
+		if cur == nil then return HUD.copies end
+		if cur ~= "OUI" and HUD.has(cur) then return { cur } end
+		return HUD.none
+	end
+
 	function HUD.setAttribute(id, attr, value)
-		for _, c in ipairs(HUD.copies) do UI.setAttribute(HUD.copyId(id, c), attr, value) end
+		for _, c in ipairs(HUD.targets()) do UI.setAttribute(HUD.copyId(id, c), attr, value) end
 	end
 	function HUD.show(id)
-		for _, c in ipairs(HUD.copies) do UI.show(HUD.copyId(id, c)) end
+		for _, c in ipairs(HUD.targets()) do UI.show(HUD.copyId(id, c)) end
 	end
 	function HUD.hide(id)
-		for _, c in ipairs(HUD.copies) do UI.hide(HUD.copyId(id, c)) end
+		for _, c in ipairs(HUD.targets()) do UI.hide(HUD.copyId(id, c)) end
 	end
-	-- Read from the first copy (all copies show the same state for now)
+	-- Reads the viewer's own copy (or the first copy when running for everyone)
 	function HUD.getAttribute(id, attr)
-		if not HUD.copies[1] then return nil end
-		return UI.getAttribute(HUD.copyId(id, HUD.copies[1]), attr)
+		local c = HUD.targets()[1]
+		if not c then return nil end
+		return UI.getAttribute(HUD.copyId(id, c), attr)
 	end
 
 	-- The colours that should have a HUD copy: everyone seated except Grey, in a fixed order
@@ -431,7 +485,7 @@
 	end
 
 	-- Live-updates a button whose label is a child Text with id "<id>_text".
-	-- ui = HUD (every HUD copy) or self.UI (OUI).
+	-- ui = HUD (HUD copies) or OUI (the object's UI). Runs once per viewer (VIEW.perViewer, below).
 	-- TTS QUIRK: a Button's own textColor (set at build time by btnStyle) gets re-applied over
 	-- its child Text when the button's colours change. So textColor must be updated on the
 	-- Button too, or a button built in its red "off" state keeps red text after turning on.
@@ -568,7 +622,7 @@
 		hudScaleMax  = 2,
 		hudScaleStep = 0.1,
 		hudScaleWait = 0.6,    -- seconds after the last click before the HUD resizes (see setHudScale)
-		hudScaleClick = nil,   -- the click currently waiting
+		hudScaleClicks = {},   -- [viewer] = that viewer's click currently waiting (see setHudScale)
 		-- How far the HUD reaches from its root at 100%: settings column, token panel, Set Template
 		hudReach = { left = 256, right = 552, top = 224 },
 	}
@@ -702,7 +756,231 @@
 		BTN_STYLE.histSelected.textColor    = txt
 		BTN_STYLE.dynSlotSelected.textColor = txt
 		applyOpacity()
+		VIEW.look = CUSTOM.selectColor .. tostring(uiOpaque)   -- what BTN_STYLE is coloured for now
 	end
+
+	-- A saved Custom layout is only used if every button has a valid, unique cell
+	function CUSTOM.validLayout(t)
+		if type(t) ~= "table" then return false end
+		local seen = {}
+		for _, k in ipairs(CUSTOM.dynKeys) do
+			local p = t[k]
+			local c, r = type(p) == "table" and tonumber(p[1]), type(p) == "table" and tonumber(p[2])
+			if not (c and r and c >= 0 and c <= 3 and r >= 0 and r <= 2) or seen[c .. "," .. r] then return false end
+			seen[c .. "," .. r] = true
+		end
+		return true
+	end
+
+	-- ── VIEW: swapping viewers (see the VIEW table at the top of ONE HUD PER PLAYER) ──
+
+	-- The key a viewer's values are kept under: players by Steam ID, so their settings follow them
+	-- to another seat and come back next session
+	function VIEW.keyOf(v)
+		if v == "OUI" then return "OUI" end
+		local p = Player[v]
+		local id = p and p.seated and p.steam_id
+		if type(id) == "string" and id ~= "" then return "steam_" .. id end
+		return "seat_" .. tostring(v)
+	end
+
+	-- A copy of a viewer's values (the Custom layout inside is copied too, not shared)
+	function VIEW.copy(s)
+		local out = {}
+		for k, v in pairs(s) do
+			if type(v) == "table" then
+				local t = {}
+				for kk, vv in pairs(v) do t[kk] = (type(vv) == "table") and { vv[1], vv[2] } or vv end
+				out[k] = t
+			else
+				out[k] = v
+			end
+		end
+		return out
+	end
+
+	function VIEW.stateOf(v)
+		local key = VIEW.keyOf(v)
+		if not VIEW.states[key] then VIEW.states[key] = VIEW.copy(VIEW.seed or {}) end
+		return VIEW.states[key]
+	end
+
+	-- Normal variables → the viewer's table
+	function VIEW.store(v)
+		local s = VIEW.stateOf(v)
+		for _, f in ipairs(VIEW.FIELDS) do s[f[1]] = f[2]() end
+	end
+
+	-- The viewer's table → the normal variables (and BTN_STYLE recoloured if its colour / Opaque differ)
+	function VIEW.load(v)
+		local s = VIEW.stateOf(v)
+		for _, f in ipairs(VIEW.FIELDS) do f[3](s[f[1]]) end
+		-- History is shared: someone else may have deleted the page this viewer was on
+		local pages = math.max(1, math.ceil(#tokenHistory / CFG.HISTORY_SLOTS))
+		historyPage = math.max(0, math.min(tonumber(historyPage) or 0, pages - 1))
+		if VIEW.look ~= CUSTOM.selectColor .. tostring(uiOpaque) then CUSTOM.applySelectColor() end
+	end
+
+	-- Runs fn for one viewer: its values swapped in, HUD.* / OUI.* gated to it. Always swaps back,
+	-- even if fn fails (the error is passed on afterwards).
+	function VIEW.run(v, fn, ...)
+		if not VIEW.seed or v == nil then return fn(...) end   -- before onLoad's VIEW.init: nothing to swap
+		local prevCurrent, prevLoaded = VIEW.current, VIEW.loaded
+		local swap = (v ~= prevLoaded)
+		if swap then VIEW.store(prevLoaded) ; VIEW.load(v) ; VIEW.loaded = v end
+		VIEW.current = v
+		local ok, res = pcall(fn, ...)
+		VIEW.current = prevCurrent
+		if swap then VIEW.store(v) ; VIEW.load(prevLoaded) ; VIEW.loaded = prevLoaded end
+		if not ok then error(res, 0) end
+		return res
+	end
+
+	-- Everyone who can see a UI right now: the object, then each HUD copy
+	function VIEW.viewers()
+		local out = { "OUI" }
+		for _, c in ipairs(HUD.copies) do table.insert(out, c) end
+		return out
+	end
+
+	-- Runs fn once per viewer, each with its own values. Inside, a nested VIEW.each just calls through
+	-- (the outer one is already going round everybody).
+	function VIEW.each(fn, ...)
+		if not VIEW.seed or VIEW.eachDepth > 0 then return fn(...) end
+		local args = { ... }
+		VIEW.eachDepth = VIEW.eachDepth + 1
+		local ok, err = pcall(function()
+			for _, v in ipairs(VIEW.viewers()) do VIEW.run(v, fn, (table.unpack or unpack)(args)) end
+		end)
+		VIEW.eachDepth = VIEW.eachDepth - 1
+		if not ok then error(err, 0) end
+	end
+
+	-- fn, but always for every viewer (refreshes of shared data that look different per viewer)
+	function VIEW.all(fn)
+		return function(...) return VIEW.each(fn, ...) end
+	end
+
+	-- fn for the viewer running it, or for each viewer when it runs for everyone (small look helpers)
+	function VIEW.perViewer(fn)
+		return function(...)
+			if VIEW.current == nil then return VIEW.each(fn, ...) end
+			return fn(...)
+		end
+	end
+
+	-- fn writes shared UI once, to every viewer (it reads no per-viewer values)
+	function VIEW.everyone(fn)
+		return function(...)
+			if VIEW.eachDepth > 0 or VIEW.current == nil then return fn(...) end
+			local prev = VIEW.current
+			VIEW.current = nil
+			local ok, res = pcall(fn, ...)
+			VIEW.current = prev
+			if not ok then error(res, 0) end
+			return res
+		end
+	end
+
+	-- Sets one value for every viewer (e.g. a new history entry sends everyone back to page 1)
+	function VIEW.setAll(name, value)
+		if not VIEW.seed then return end
+		VIEW.store(VIEW.loaded)
+		for _, s in pairs(VIEW.states) do s[name] = value end
+		VIEW.load(VIEW.loaded)
+	end
+
+	-- Is the value on for any viewer that's showing right now?
+	function VIEW.any(name)
+		if not VIEW.seed then
+			for _, f in ipairs(VIEW.FIELDS) do if f[1] == name then return f[2]() and true or false end end
+			return false
+		end
+		VIEW.store(VIEW.loaded)
+		for _, v in ipairs(VIEW.viewers()) do
+			if VIEW.stateOf(v)[name] then return true end
+		end
+		return false
+	end
+
+	-- Rebuilds only the UI of the viewer that changed (the object, a HUD copy, or both for everyone).
+	-- The HUD rebuild redraws every copy, each in its own player's values.
+	function VIEW.rebuild()
+		if OUI.on() then rebuildXML() end
+		if VIEW.current ~= "OUI" then rebuildHUD() end
+	end
+
+	-- Which viewer a click came from: a HUD copy's element ids end in "__<colour>" (HUD.buildCopy gives
+	-- every clickable one an id), the object's never do. No player (our own code calling) = no viewer.
+	function VIEW.viewerOf(player, id)
+		local colour = (type(player) == "userdata" or type(player) == "table") and player.color or nil
+		if not colour then return nil end
+		if type(id) == "string" and id:find("__", 1, true) and HUD.has(colour) then return colour end
+		return "OUI"
+	end
+
+	-- A button handler that runs for the viewer who clicked (see the end of the script)
+	function VIEW.dispatch(fn)
+		return function(player, value, id)
+			if VIEW.current ~= nil then return fn(player, value, id) end   -- our own code calling it
+			return VIEW.run(VIEW.viewerOf(player, id), fn, player, value, id)
+		end
+	end
+
+	-- The values each player saves, by Steam ID (the rest, like settings open, start fresh each load)
+	VIEW.SAVED = { "selectColor", "opaque", "bg", "dynLayout", "customLayout", "hudScale", "hudPos",
+		"drag", "visible", "hideSetTemplate" }
+
+	-- One player's saved values → a full table, anything missing or broken taken from the seed
+	function VIEW.fromSaved(p)
+		local s = VIEW.copy(VIEW.seed)
+		if type(p) ~= "table" then return s end
+		s.selectColor = CUSTOM.cleanHex(p.selectColor) or s.selectColor
+		if CUSTOM.bgLevels[p.bg] then s.bg = p.bg end
+		if CUSTOM.dynLayouts[p.dynLayout] then s.dynLayout = p.dynLayout end
+		if CUSTOM.validLayout(p.customLayout) then s.customLayout = VIEW.copy(p.customLayout) end
+		if type(p.hudScale) == "number" then s.hudScale = CUSTOM.cleanScale(p.hudScale) end
+		if type(p.hudPos) == "string" and CUSTOM.parseXY(p.hudPos) then s.hudPos = p.hudPos end
+		for _, b in ipairs({ "opaque", "drag", "visible", "hideSetTemplate" }) do
+			if type(p[b]) == "boolean" then s[b] = p[b] end
+		end
+		return s
+	end
+
+	-- Called once in onLoad, after loadState: the loaded values become the object's, and also what a
+	-- player's first HUD starts with (so a table saved before 1.6.2 keeps its HUD look for everyone)
+	function VIEW.init()
+		local s = {}
+		for _, f in ipairs(VIEW.FIELDS) do s[f[1]] = f[2]() end
+		VIEW.states.OUI = s
+		local seed = VIEW.copy(s)
+		seed.settingsOpen, seed.customOpen, seed.place = false, false, false
+		seed.deleting, seed.moving, seed.movePicked, seed.arranging, seed.arrangePicked = false, false, nil, false, nil
+		VIEW.seed = seed
+		for key, p in pairs(VIEW.saved or {}) do
+			if type(key) == "string" and key:sub(1, 6) == "steam_" then VIEW.states[key] = VIEW.fromSaved(p) end
+		end
+		VIEW.saved = nil
+	end
+
+	-- What saveState writes for the players: { ["steam_<id>"] = their saved values }
+	function VIEW.savedProfiles()
+		if not VIEW.seed then return VIEW.saved end   -- not started yet: keep what was loaded
+		VIEW.store(VIEW.loaded)
+		local out = {}
+		for key, s in pairs(VIEW.states) do
+			if key:sub(1, 6) == "steam_" then
+				local t = {}
+				for _, n in ipairs(VIEW.SAVED) do t[n] = s[n] end
+				out[key] = VIEW.copy(t)
+			end
+		end
+		return out
+	end
+
+	-- The look helpers above read BTN_STYLE, which is coloured per viewer (selection colour, Opaque)
+	setButtonLook    = VIEW.perViewer(setButtonLook)
+	setPressedExtras = VIEW.perViewer(setPressedExtras)
 
 -- ──────────────────────────────────────────────────────────────
 --  IMAGE URL EXTRACTION
@@ -748,7 +1026,7 @@
 
 	-- Writes our tag and this token's entry data onto the token itself.
 	local function stampToken(token, entry)
-		if not token.hasTag(TOKEN_TAG) then token.addTag(TOKEN_TAG) end
+		if not token.hasTag(CFG.TOKEN_TAG) then token.addTag(CFG.TOKEN_TAG) end
 		local memo = JSON.encode({
 			owner      = myGUID,
 			targetGUID = entry.targetGUID,
@@ -767,7 +1045,7 @@
 		if type(data.Tags) ~= "table" then return end
 		local hadTag = false
 		for i = #data.Tags, 1, -1 do
-			if data.Tags[i] == TOKEN_TAG then
+			if data.Tags[i] == CFG.TOKEN_TAG then
 				table.remove(data.Tags, i)
 				hadTag = true
 			end
@@ -797,7 +1075,7 @@
 	end
 
 	-- Fills in display info on a history entry: byteSize (for the size badge), and decides
-	-- image vs name: a NAME_ONLY_TYPES object that is tinted (likely a white silhouette)
+	-- image vs name: a CFG.NAME_ONLY_TYPES object that is tinted (likely a white silhouette)
 	-- shows its name; everything else shows its image.
 	-- Re-decided every time (incl. on load), so older entries pick up rule changes.
 	local function prepareHistoryEntry(entry)
@@ -805,7 +1083,7 @@
 		entry.byteSize = #entry.json
 		local ok, data = pcall(JSON.decode, entry.json)
 		if not ok or type(data) ~= "table" then return end
-		entry.nameOnly    = (NAME_ONLY_TYPES[data.Name] and isTinted(data)) or false
+		entry.nameOnly    = (CFG.NAME_ONLY_TYPES[data.Name] and isTinted(data)) or false
 		entry.rawImageURL = extractImageURL(data)   -- the real link, kept so checkImageFormats can test it
 		entry.imageURL    = entry.nameOnly and "" or (usefulImageURL(data) or "")   -- blank / unsupported → name
 	end
@@ -813,8 +1091,8 @@
 	-- nil (normal size), "large" or "massive"
 	local function sizeClass(byteSize)
 		if not byteSize then return nil end
-		if byteSize > SIZE_MASSIVE then return "massive" end
-		if byteSize > SIZE_LARGE   then return "large"   end
+		if byteSize > CFG.SIZE_MASSIVE then return "massive" end
+		if byteSize > CFG.SIZE_LARGE   then return "large"   end
 		return nil
 	end
 
@@ -823,7 +1101,7 @@
 	local function sizeBadgeXml(id, sc, size, fontSize)
 		return '      <Panel id="' .. id .. '" rectAlignment="LowerRight" offsetXY="-1 1"'
 			.. ' width="' .. size .. '" height="' .. size .. '"'
-			.. ' color="' .. (SIZE_BADGE_COLOR[sc] or SIZE_BADGE_COLOR.large) .. '"'
+			.. ' color="' .. (CFG.SIZE_BADGE_COLOR[sc] or CFG.SIZE_BADGE_COLOR.large) .. '"'
 			.. ' raycastTarget="false" active="' .. (sc and "True" or "False") .. '">'
 			.. '<Text text="⚠" fontSize="' .. fontSize .. '" color="#000000" alignment="MiddleCenter" raycastTarget="false" />'
 			.. '</Panel>'
@@ -852,8 +1130,11 @@
 				defaultScaleOffset  = defaultScaleOffset,
 				showTemplatePreview = showTemplatePreview,
 				imageCheck          = imageCheck,
+				players             = VIEW.savedProfiles(),   -- #58: each player's own HUD settings, by Steam ID
 				uiOpaque            = uiOpaque,
 				hudOff              = hudOff,
+				hudPos              = hudRootOffsetXY,   -- (the object's: only used as a new player's start)
+				hideSetTemplate     = hideSetTemplate,
 				debugOpen           = debugOpen,
 				selectColor         = CUSTOM.selectColor,
 				bgLevel             = CUSTOM.bg,
@@ -908,20 +1189,14 @@
 		CUSTOM.hudScale = CUSTOM.cleanScale(data.hudScale)
 		if CUSTOM.dynLayouts[data.dynLayout] then CUSTOM.dynLayout = data.dynLayout end
 		-- Custom layout: only taken if every button has a valid, unique cell (else it stays a copy of Layout 1)
-		if type(data.customLayout) == "table" then
-			local seen, ok = {}, true
+		if CUSTOM.validLayout(data.customLayout) then
 			for _, k in ipairs(CUSTOM.dynKeys) do
-				local p = data.customLayout[k]
-				local c, r = type(p) == "table" and tonumber(p[1]), type(p) == "table" and tonumber(p[2])
-				if not (c and r and c >= 0 and c <= 3 and r >= 0 and r <= 2) or seen[c .. "," .. r] then ok = false break end
-				seen[c .. "," .. r] = true
-			end
-			if ok then
-				for _, k in ipairs(CUSTOM.dynKeys) do
-					CUSTOM.dynLayouts[4][k] = { tonumber(data.customLayout[k][1]), tonumber(data.customLayout[k][2]) }
-				end
+				CUSTOM.dynLayouts[4][k] = { tonumber(data.customLayout[k][1]), tonumber(data.customLayout[k][2]) }
 			end
 		end
+		if type(data.hudPos) == "string" and CUSTOM.parseXY(data.hudPos) then hudRootOffsetXY = data.hudPos end
+		if type(data.hideSetTemplate) == "boolean" then hideSetTemplate = data.hideSetTemplate end
+		if type(data.players) == "table" then VIEW.saved = data.players end   -- VIEW.init (onLoad) takes them
 		-- Upgrade history from older saves (adds size info, name-only display)
 		for _, entry in ipairs(tokenHistory) do prepareHistoryEntry(entry) end
 	    refreshTemplateCache()
@@ -1009,7 +1284,7 @@
 	end
 
 	local function getRadiusForTarget(targetGUID)
-	    return modelRadius[targetGUID] or SPREAD_RADIUS_DEFAULT
+	    return modelRadius[targetGUID] or CFG.SPREAD_RADIUS_DEFAULT
 	end
 
 	local function shortName(name, maxWidth, maxLines)
@@ -1193,18 +1468,19 @@
 		local sc = templateJSON and sizeClass(templateCache.byteSize)
 		-- HUD banner stays hidden while the HUD itself is minimised or switched off
 		local hudShow = sc and hudVisible and not hudOff
-		self.UI.setAttribute("sizeWarningPanel",  "active", sc and "True" or "False")
+		OUI.setAttribute("sizeWarningPanel",  "active", sc and "True" or "False")
 		HUD.setAttribute("TokenApplier_hud_sizeWarning",     "active", hudShow and "True" or "False")
 		if sc then
 			local massive = (sc == "massive")
-			self.UI.setAttribute("sizeWarningPanel",  "color", op(massive and "#5A1A00F2" or "#3A3A0AF2"))
-			self.UI.setAttribute("sizeWarningText",   "text",  massive and "⚠ Very large object — expect some lag" or "⚠ Large object")
+			OUI.setAttribute("sizeWarningPanel",  "color", op(massive and "#5A1A00F2" or "#3A3A0AF2"))
+			OUI.setAttribute("sizeWarningText",   "text",  massive and "⚠ Very large object — expect some lag" or "⚠ Large object")
 			-- HUD banner is a Button (for rounded corners), so it takes "colors" (all 4 states the same)
 			local hc = massive and "#5A1A00FF" or "#3A3A0AFF"
 			HUD.setAttribute("TokenApplier_hud_sizeWarning",     "colors", hc .. "|" .. hc .. "|" .. hc .. "|" .. hc)
 			HUD.setAttribute("TokenApplier_hud_sizeWarningText", "text",  massive and "⚠ Very large" or "⚠ Large object")
 		end
 	end
+	refreshSizeWarning = VIEW.all(refreshSizeWarning)   -- each viewer: its own minimised state + Opaque
 
 -- ──────────────────────────────────────────────────────────────
 --  TOKEN HISTORY (data layer)
@@ -1214,18 +1490,18 @@
 	-- The 8 slots show one "page" of the history list. EVERY slot → entry lookup goes
 	-- through histIndex, so slot 3 on page 1 means tokenHistory[11].
 	local function histIndex(slot)
-		return historyPage * HISTORY_SLOTS + slot
+		return historyPage * CFG.HISTORY_SLOTS + slot
 	end
 
 	local function historyPageCount()
-		return math.max(1, math.ceil(#tokenHistory / HISTORY_SLOTS))
+		return math.max(1, math.ceil(#tokenHistory / CFG.HISTORY_SLOTS))
 	end
 
 	-- Page (0-based) holding the active template, or 0 if none
 	local function pageOfActive()
 		for i, entry in ipairs(tokenHistory) do
 			if templateJSON and entry.json == templateJSON then
-				return math.floor((i - 1) / HISTORY_SLOTS)
+				return math.floor((i - 1) / CFG.HISTORY_SLOTS)
 			end
 		end
 		return 0
@@ -1257,10 +1533,11 @@
 	    }
 	    prepareHistoryEntry(newEntry)
 	    table.insert(tokenHistory, 1, newEntry)
-	    while #tokenHistory > HISTORY_MAX do
+	    while #tokenHistory > CFG.HISTORY_MAX do
 	        table.remove(tokenHistory)
 	    end
 	    historyPage = 0       -- new entries go to the front, so jump back to the first page to show it
+	    VIEW.setAll("page", 0)   -- ... for every viewer (#58)
 	    checkImageFormats()   -- test the new entry's image in the background (once per image)
 	end
 
@@ -1294,25 +1571,34 @@
 		text    = "",    -- what's in the box right now (onValueChanged)
 		pending = nil,   -- the waiting save from "finished editing", if any
 		delay   = 0.5,
+		viewer  = nil,   -- who opened the bar (#58): only they see it, and only their typing / Save counts
 	}
 
+	-- Closes the bar wherever it is showing
 	local function closeRename()
-		RENAME.index, RENAME.pending = nil, nil
-		self.UI.hide("renamePanel")
+		RENAME.index, RENAME.pending, RENAME.viewer = nil, nil, nil
+		OUI.hide("renamePanel")
 		HUD.hide("TokenApplier_hud_renamePanel")
+	end
+	closeRename = VIEW.everyone(closeRename)
+
+	-- Did this click come from someone else's rename bar? (one rename at a time, for the whole table)
+	function RENAME.notMine()
+		return RENAME.viewer ~= nil and VIEW.current ~= nil and RENAME.viewer ~= VIEW.current
 	end
 
 	local function openRename(slot)
 		local entry = tokenHistory[histIndex(slot)]
 		if not entry or historyEditMode then return end
+		if RENAME.notMine() then closeRename() end   -- someone else was renaming: theirs closes, this one opens
 		-- Right-clicking the slot that's already being renamed closes the bar (cancel)
 		if RENAME.index == histIndex(slot) then closeRename() return end
-		RENAME.index, RENAME.pending = histIndex(slot), nil
+		RENAME.index, RENAME.pending, RENAME.viewer = histIndex(slot), nil, VIEW.current
 		local name = stripBBCode(entry.name or "")
 		RENAME.text = name
-		self.UI.setAttribute("renameInput", "text", name)
+		OUI.setAttribute("renameInput", "text", name)
 		HUD.setAttribute("TokenApplier_hud_renameInput", "text", name)
-		self.UI.show("renamePanel")
+		OUI.show("renamePanel")
 		HUD.show("TokenApplier_hud_renamePanel")
 	end
 
@@ -1379,12 +1665,13 @@
 	end
 
 	function btn_renameTyped(_, value, _)
+		if RENAME.notMine() then return end
 		RENAME.text = value or ""
 	end
 
 	-- Box finished editing (Enter or clicking away): save after RENAME.delay unless ✕/right-click/Save step in
 	function btn_renameHistory(_, value, _)
-		if not RENAME.index then return end
+		if not RENAME.index or RENAME.notMine() then return end
 		RENAME.text = value or RENAME.text
 		local ticket = {}
 		RENAME.pending = ticket
@@ -1394,11 +1681,13 @@
 	end
 
 	function btn_renameSave(_, _)
+		if RENAME.notMine() then return end
 		RENAME.pending = nil
 		applyRename()
 	end
 
 	function btn_renameCancel(_, _)
+		if RENAME.notMine() then return end
 		closeRename()
 	end
 -- ──────────────────────────────────────────────────────────────
@@ -1410,28 +1699,28 @@
 	local function setHistoryEditMode(on)
 		historyEditMode = on
 		if on then
-			self.UI.show("deleteOverlayPanel")
+			OUI.show("deleteOverlayPanel")
 			HUD.show("TokenApplier_hud_deleteOverlayPanel")
 		else
-			self.UI.hide("deleteOverlayPanel")
+			OUI.hide("deleteOverlayPanel")
 			HUD.hide("TokenApplier_hud_deleteOverlayPanel")
 		end
-		local style = on and EDIT_ON_STYLE or EDIT_OFF_STYLE
+		local style = on and CFG.EDIT_ON_STYLE or CFG.EDIT_OFF_STYLE
 		-- Edit History is double height normally; in edit mode it drops to one row and Clear History
 		-- takes the other half (the layout gives the space to whichever buttons are showing)
 		if on and MOVE.on then MOVE.stop() end   -- Delete and Move never run together
-		setButtonLook(self.UI, "editHistoryBtn", on and HUD_EDIT_ON_LABEL or HUD_EDIT_OFF_LABEL, style)
-		setPressedExtras(self.UI, "editHistoryBtn", on, 2)   -- "Stop Editing" is pressed in
-		self.UI.setAttribute("editHistoryBtn", "preferredHeight", on and HIST_LOOK.editH.ouiShort or HIST_LOOK.editH.ouiTall)
-		self.UI.setAttribute("clearHistoryBtn", "active", on and "True" or "False")
+		setButtonLook(OUI, "editHistoryBtn", on and CFG.HUD_EDIT_ON_LABEL or CFG.HUD_EDIT_OFF_LABEL, style)
+		setPressedExtras(OUI, "editHistoryBtn", on, 2)   -- "Stop Editing" is pressed in
+		OUI.setAttribute("editHistoryBtn", "preferredHeight", on and HIST_LOOK.editH.ouiShort or HIST_LOOK.editH.ouiTall)
+		OUI.setAttribute("clearHistoryBtn", "active", on and "True" or "False")
 		-- HUD versions
-		setHudButtonLook("TokenApplier_hud_editHistoryBtn", on and HUD_EDIT_ON_LABEL or HUD_EDIT_OFF_LABEL, style)
+		setHudButtonLook("TokenApplier_hud_editHistoryBtn", on and CFG.HUD_EDIT_ON_LABEL or CFG.HUD_EDIT_OFF_LABEL, style)
 		setPressedExtras(HUD, "TokenApplier_hud_editHistoryBtn", on, 1)
 		HUD.setAttribute("TokenApplier_hud_editHistoryBtn", "preferredHeight", on and HIST_LOOK.editH.hudShort or HIST_LOOK.editH.hudTall)
 		HUD.setAttribute("TokenApplier_hud_clearHistoryBtn", "active", on and "True" or "False")
 		-- Row 3: Move History steps aside for Clear All History in delete mode
-		if on then self.UI.hide("moveHistoryBtn") ; HUD.hide("TokenApplier_hud_moveHistoryBtn")
-		else       self.UI.show("moveHistoryBtn") ; HUD.show("TokenApplier_hud_moveHistoryBtn") end
+		if on then OUI.hide("moveHistoryBtn") ; HUD.hide("TokenApplier_hud_moveHistoryBtn")
+		else       OUI.show("moveHistoryBtn") ; HUD.show("TokenApplier_hud_moveHistoryBtn") end
 	end
 
 	-- HistoryEdit button
@@ -1442,9 +1731,9 @@
 	-- Move History button look on both UIs: pressed while Move mode is on
 	local function setMoveButtonLook(on)
 		local style = on and "pressed" or "settingsItem"
-		setButtonLook(self.UI, "moveHistoryBtn", MOVE_LABEL[on], style)
-		setPressedExtras(self.UI, "moveHistoryBtn", on, 2)
-		setHudButtonLook("TokenApplier_hud_moveHistoryBtn", MOVE_LABEL[on], style)
+		setButtonLook(OUI, "moveHistoryBtn", CFG.MOVE_LABEL[on], style)
+		setPressedExtras(OUI, "moveHistoryBtn", on, 2)
+		setHudButtonLook("TokenApplier_hud_moveHistoryBtn", CFG.MOVE_LABEL[on], style)
 		setPressedExtras(HUD, "TokenApplier_hud_moveHistoryBtn", on, 1)
 	end
 
@@ -1453,14 +1742,14 @@
 		closeRename()                                             -- its slot index could shift under it
 		MOVE.on, MOVE.picked = true, nil
 		setMoveButtonLook(true)
-		self.UI.show("moveFrame") ; HUD.show("TokenApplier_hud_moveFrame")   -- yellow "act here" frame
+		OUI.show("moveFrame") ; HUD.show("TokenApplier_hud_moveFrame")   -- yellow "act here" frame
 		refreshHistorySlots()
 	end
 
 	function MOVE.stop()
 		MOVE.on, MOVE.picked = false, nil
 		setMoveButtonLook(false)
-		self.UI.hide("moveFrame") ; HUD.hide("TokenApplier_hud_moveFrame")
+		OUI.hide("moveFrame") ; HUD.hide("TokenApplier_hud_moveFrame")
 		refreshHistorySlots()   -- clears the picked frame
 	end
 
@@ -1514,7 +1803,7 @@
 		
 		refreshHistorySlots()
 		if #tokenHistory == 0 then
-			setHistoryEditMode(false)
+			VIEW.each(setHistoryEditMode, false)   -- nothing left to delete, for anyone
 		end
 	end
 
@@ -1563,7 +1852,7 @@
 		if p == historyPage then return end
 		-- Which slot (1-8) holds the active template on the page we're leaving (nil if none)
 		local activeSlot = nil
-		for slot = 1, HISTORY_SLOTS do
+		for slot = 1, CFG.HISTORY_SLOTS do
 			local e = tokenHistory[histIndex(slot)]
 			if templateJSON and e and e.json == templateJSON then activeSlot = slot break end
 		end
@@ -1606,18 +1895,19 @@
 	    btn_toggleToken(nil, player.color)
 	end
 
-	-- "Are you sure?" state: set by the first click, cleared by the second click or after REMOVE_CONFIRM_TIME
+	-- "Are you sure?" state: set by the first click, cleared by the second click or after CFG.REMOVE_CONFIRM_TIME
 	local removeConfirm = nil   -- { color = playerColor, targetGUID = model }
 
 	-- Switches the Remove All buttons (HUD + OUI) between their normal (yellow) and armed "Sure?" (red) look
 	local function setRemoveAllLook(text, styleName)
 		setHudButtonLook("TokenApplier_hud_dynRemoveAll", text, styleName)
-		setButtonLook(self.UI, "dynRemoveAll", text, styleName)
+		setButtonLook(OUI, "dynRemoveAll", text, styleName)
 	end
+	setRemoveAllLook = VIEW.everyone(setRemoveAllLook)   -- the tokens are shared, so everyone sees "Sure?"
 
 	local function resetRemoveConfirm()
 		removeConfirm = nil
-		setRemoveAllLook(REMOVE_ALL_LABEL, REMOVE_ALL_STYLE)
+		setRemoveAllLook(CFG.REMOVE_ALL_LABEL, CFG.REMOVE_ALL_STYLE)
 	end
 
 	function hud_removeTokens(player, _, _)
@@ -1638,10 +1928,10 @@
 	    if not (removeConfirm and removeConfirm.color == playerColor and removeConfirm.targetGUID == targetGUID) then
 	        local thisConfirm = { color = playerColor, targetGUID = targetGUID }
 	        removeConfirm = thisConfirm
-	        setRemoveAllLook("Sure? Click again to remove " .. #tokens .. " token(s)", REMOVE_ARMED_STYLE)
+	        setRemoveAllLook("Sure? Click again to remove " .. #tokens .. " token(s)", CFG.REMOVE_ARMED_STYLE)
 	        Wait.time(function()
 	            if removeConfirm == thisConfirm then resetRemoveConfirm() end   -- expired without a second click
-	        end, REMOVE_CONFIRM_TIME)
+	        end, CFG.REMOVE_CONFIRM_TIME)
 	        return
 	    end
 
@@ -1671,6 +1961,7 @@
 	-- instant = true: hide WITHOUT the Shrink animation (setAttribute "active"). Used on restore while
 	-- the HUD is still hidden, so a panel left "open" is gone before anyone sees it shrink away.
 	local function syncHudSettings(instant)
+		if not hudVisible and not instant then return end   -- minimised: restore catches it up (see above)
 		local ids = { "TokenApplier_hud_templateVis", "TokenApplier_hud_customiseToggle" }
 		-- The settings column under the Customise button: the Customise panel takes its place while open
 		local columnIds = { "TokenApplier_hud_settingsPanel", "TokenApplier_hud_off", "TokenApplier_hud_placeBtn",
@@ -1703,6 +1994,7 @@
 			BTN_STYLE[settingsOpen and HUD_SETTINGS_OPEN_STYLE or HUD_SETTINGS_CLOSED_STYLE].colors)
 		setPressedExtras(HUD, "TokenApplier_hud_settings", settingsOpen, 1)   -- pressed in while settings are open
 	end
+	syncHudSettings = VIEW.perViewer(syncHudSettings)   -- every copy follows its own player's settings
 
 	function hud_toggleVisible(player, _, _)
 		hudVisible = not hudVisible
@@ -1727,7 +2019,7 @@
 	-- Turning it back on is only possible from the OUI (the HUD is gone).
 	function btn_toggleHUD(_, _)
 		hudOff = not hudOff
-		if not hudOff then hudVisible = true end   -- come back open, not minimised
+		if not hudOff then hudVisible = true ; VIEW.setAll("visible", true) end   -- everyone's comes back open, not minimised
 		saveState()
 		rebuildXML()   -- redraw the OUI button
 		rebuildHUD()   -- OFF: one last write that takes our HUD out; ON: puts it back
@@ -1740,18 +2032,19 @@
 	
 	local function refreshDefaultScaleLabel()
 		local label = string.format("%.1f", defaultScaleOffset)
-		self.UI.setAttribute("defaultScaleLabel", "text", "Default Scale: " .. label)
+		OUI.setAttribute("defaultScaleLabel", "text", "Default Scale: " .. label)
 		HUD.setAttribute("TokenApplier_hud_defaultScaleLabel", "text", "Default Scale: " .. label)
 	end
+	refreshDefaultScaleLabel = VIEW.everyone(refreshDefaultScaleLabel)   -- one default scale for the whole table
 
 	function btn_defaultScaleUp(_, _)
-		defaultScaleOffset = defaultScaleOffset + SCALE_STEP
+		defaultScaleOffset = defaultScaleOffset + CFG.SCALE_STEP
 		saveState()
 		refreshDefaultScaleLabel()
 	end
 
 	function btn_defaultScaleDown(_, _)
-		defaultScaleOffset = defaultScaleOffset - SCALE_STEP
+		defaultScaleOffset = defaultScaleOffset - CFG.SCALE_STEP
 		saveState()
 		refreshDefaultScaleLabel()
 	end
@@ -1761,8 +2054,6 @@
 		hudDraggable = not hudDraggable
 		if not hudDraggable then
 			local pos = HUD.getAttribute("TokenApplier_hud_root", "offsetXY")
-			print("[DragDebug] getAttribute returned: " .. tostring(pos))
-			print("[DragDebug] hudRootOffsetXY is: " .. tostring(hudRootOffsetXY))
 			-- Only take a spot that isn't simply where we put the HUD ourselves: with HUD scale that's
 			-- already adjusted (CUSTOM.hudXY), and adjusting it again would make the HUD creep
 			local x, y   = CUSTOM.parseXY(pos)
@@ -1793,7 +2084,7 @@
 	-- now at gets hidden, the others shown.
 	function btn_selectHudPosition(player, _, id)
 		local chosen
-		for _, pos in ipairs(HUD_POSITIONS) do
+		for _, pos in ipairs(CFG.HUD_POSITIONS) do
 			if pos.id == id then chosen = pos.hudXY break end
 		end
 		if not chosen then return end
@@ -1802,16 +2093,20 @@
 		if settingsOpen then btn_toggleSettings() end  -- close settings (OUI too) so it doesn't linger
 		HUD.hide("TokenApplier_hud_placementOverlay")
 		setHudButtonLook("TokenApplier_hud_placeBtn", "Place", "settingsItem")
-		for _, pos in ipairs(HUD_POSITIONS) do
+		for _, pos in ipairs(CFG.HUD_POSITIONS) do
 			HUD.setAttribute("TokenApplier_hud_pos_" .. pos.id, "active", (pos.hudXY ~= hudRootOffsetXY) and "True" or "False")
 		end
 		saveState()
-		-- Wait out a UI write in progress: it would put the old spot back (same as setHudScale)
+		-- Wait out a UI write in progress: it would put the old spot back (same as setHudScale).
+		-- It runs later, so it runs for the same player again (VIEW.run).
+		local who = VIEW.current
 		Wait.condition(function()
 			if hudOff or applierDestroyed then return end
-			for _, rid in ipairs({ "TokenApplier_hud_root", "TokenApplier_hud_restore" }) do
-				HUD.setAttribute(rid, "offsetXY", CUSTOM.hudXY())
-			end
+			VIEW.run(who, function()
+				for _, rid in ipairs({ "TokenApplier_hud_root", "TokenApplier_hud_restore" }) do
+					HUD.setAttribute(rid, "offsetXY", CUSTOM.hudXY())
+				end
+			end)
 		end, function() return not UI.loading end)
 	end
 	
@@ -1836,24 +2131,24 @@
 			ARRANGE.stop()                    -- ... and arranging the Custom layout
 		end
 		if settingsOpen then
-			self.UI.show("settingsPanel")
-			self.UI.show("clearHistoryPanel")
-			self.UI.show("templateSettingsPanel")
-			self.UI.show("debugToggleBtn")
-			self.UI.show("customiseToggleBtn")
-			if debugOpen then self.UI.show("debugSettingsPanel") end   -- debug buttons only with the Debug toggle on (#99)
+			OUI.show("settingsPanel")
+			OUI.show("clearHistoryPanel")
+			OUI.show("templateSettingsPanel")
+			OUI.show("debugToggleBtn")
+			OUI.show("customiseToggleBtn")
+			if debugOpen then OUI.show("debugSettingsPanel") end   -- debug buttons only with the Debug toggle on (#99)
 		else
-			self.UI.hide("settingsPanel")
-			self.UI.hide("clearHistoryPanel")
-			self.UI.hide("templateSettingsPanel")
-			self.UI.hide("debugToggleBtn")
-			self.UI.hide("customiseToggleBtn")
-			if debugOpen then self.UI.hide("debugSettingsPanel") end
+			OUI.hide("settingsPanel")
+			OUI.hide("clearHistoryPanel")
+			OUI.hide("templateSettingsPanel")
+			OUI.hide("debugToggleBtn")
+			OUI.hide("customiseToggleBtn")
+			if debugOpen then OUI.hide("debugSettingsPanel") end
 			if CUSTOM.open then   -- closing settings closes the customise panel too
 				CUSTOM.open = false
-				self.UI.hide("customisePanel")
-				setButtonLook(self.UI, "customiseToggleBtn", nil, "settingsItem")   -- pop the button back out
-				setPressedExtras(self.UI, "customiseToggleBtn", false, 2)
+				OUI.hide("customisePanel")
+				setButtonLook(OUI, "customiseToggleBtn", nil, "settingsItem")   -- pop the button back out
+				setPressedExtras(OUI, "customiseToggleBtn", false, 2)
 				setHudButtonLook("TokenApplier_hud_customiseToggle", nil, "settingsItem")
 				setPressedExtras(HUD, "TokenApplier_hud_customiseToggle", false, 1)
 			end
@@ -1862,9 +2157,9 @@
 		if hudVisible then syncHudSettings() end
 		-- Update settings button highlight on the OUI
 		local sStyle = BTN_STYLE[settingsOpen and "pressed" or "settings"]
-		self.UI.setAttribute("settingsBtn", "colors",    sStyle.colors)
-		self.UI.setAttribute("settingsBtn", "textColor", sStyle.textColor)
-		setPressedExtras(self.UI, "settingsBtn", settingsOpen, 2)   -- pressed in while settings are open
+		OUI.setAttribute("settingsBtn", "colors",    sStyle.colors)
+		OUI.setAttribute("settingsBtn", "textColor", sStyle.textColor)
+		setPressedExtras(OUI, "settingsBtn", settingsOpen, 2)   -- pressed in while settings are open
 		-- (No setAttribute "active" on panels here: it skips the Grow/Shrink animation that show()/hide() play)
 	end
 	
@@ -1874,20 +2169,22 @@
 	function btn_toggleDebug(_, _)
 		debugOpen = not debugOpen
 		saveState()
+		VIEW.each(function()   -- one Debug setting for the table (#58): every viewer redraws its own buttons
 		local style = debugOpen and "pressed" or "debug"
 		local tip   = debugOpen and "Debug: ON. Click to hide the debug buttons" or "Debug: OFF. Click to show the debug buttons"
 		-- Object: the debug panel (only while settings are open)
 		if settingsOpen then
-			if debugOpen then self.UI.show("debugSettingsPanel") else self.UI.hide("debugSettingsPanel") end
+			if debugOpen then OUI.show("debugSettingsPanel") else OUI.hide("debugSettingsPanel") end
 		end
-		setButtonLook(self.UI, "debugToggleBtn", nil, style)
-		setPressedExtras(self.UI, "debugToggleBtn", debugOpen, 2)
-		self.UI.setAttribute("debugToggleBtn", "tooltip", tip)
+		setButtonLook(OUI, "debugToggleBtn", nil, style)
+		setPressedExtras(OUI, "debugToggleBtn", debugOpen, 2)
+		OUI.setAttribute("debugToggleBtn", "tooltip", tip)
 		-- HUD: the debug buttons (syncHudSettings; while minimised, restore catches up), then the button look
 		if hudVisible then syncHudSettings() end
 		setHudButtonLook("TokenApplier_hud_debugToggle", nil, style)
 		setPressedExtras(HUD, "TokenApplier_hud_debugToggle", debugOpen, 1)
 		HUD.setAttribute("TokenApplier_hud_debugToggle", "tooltip", tip)
+		end)
 	end
 
 	-- Customise panel (1.4.3): opened from settings. Updates in place, no rebuild (like Debug above).
@@ -1901,9 +2198,9 @@
 			if MOVE.on then MOVE.stop() end
 		end
 		-- Object: the customise panel
-		if CUSTOM.open then self.UI.show("customisePanel") else self.UI.hide("customisePanel") end
-		setButtonLook(self.UI, "customiseToggleBtn", nil, style)
-		setPressedExtras(self.UI, "customiseToggleBtn", CUSTOM.open, 2)
+		if CUSTOM.open then OUI.show("customisePanel") else OUI.hide("customisePanel") end
+		setButtonLook(OUI, "customiseToggleBtn", nil, style)
+		setPressedExtras(OUI, "customiseToggleBtn", CUSTOM.open, 2)
 		-- HUD: the customise panel in, the settings column out (or back), then the button look
 		if hudVisible then syncHudSettings() end
 		setHudButtonLook("TokenApplier_hud_customiseToggle", nil, style)
@@ -1917,8 +2214,7 @@
 		CUSTOM.selectColor = hex
 		CUSTOM.applySelectColor()
 		saveState()
-		rebuildXML()
-		rebuildHUD()
+		VIEW.rebuild()   -- only the UI of whoever changed it (#58)
 	end
 
 	-- The colour button (#119): opens TTS's own colour picker for the player who clicked, starting on the
@@ -1928,10 +2224,11 @@
 		if not (ply and ply.showColorDialog) then return end
 		local h = CUSTOM.selectColor
 		local start = Color(tonumber(h:sub(2, 3), 16) / 255, tonumber(h:sub(4, 5), 16) / 255, tonumber(h:sub(6, 7), 16) / 255)
+		local who = VIEW.current   -- the picker answers later: apply it to the same viewer
 		ply.showColorDialog(start, function(color)
 			if type(color) ~= "table" and type(color) ~= "userdata" then return end
 			local function byte(v) return math.max(0, math.min(255, math.floor((tonumber(v) or 0) * 255 + 0.5))) end
-			setSelectColor(string.format("#%02X%02X%02X", byte(color.r), byte(color.g), byte(color.b)))
+			VIEW.run(who, setSelectColor, string.format("#%02X%02X%02X", byte(color.r), byte(color.g), byte(color.b)))
 		end)
 	end
 
@@ -1944,8 +2241,7 @@
 	function btn_cycleBackground(_, _)
 		CUSTOM.bg = CUSTOM.bg % #CUSTOM.bgLevels + 1
 		saveState()
-		rebuildXML()
-		rebuildHUD()
+		VIEW.rebuild()
 	end
 
 	-- HUD scale (#40). The % updates at once on both UIs, but the HUD itself resizes CUSTOM.hudScaleWait
@@ -1956,20 +2252,23 @@
 		if s == CUSTOM.hudScale then return end
 		CUSTOM.hudScale = s
 		saveState()
-		self.UI.setAttribute("hudScaleBtn_text", "text", CUSTOM.scaleLabel())
 		if hudOff then return end
 		HUD.setAttribute("TokenApplier_hud_scaleBtn_text", "text", CUSTOM.scaleLabel())
-		local click = {}
-		CUSTOM.hudScaleClick = click
+		-- The resize happens later, so it runs for the same player again; each player has their own
+		-- "waiting click", so two players resizing at once don't cancel each other
+		local who, click = VIEW.current, {}
+		CUSTOM.hudScaleClicks[who or "OUI"] = click
 		Wait.time(function()
-			if CUSTOM.hudScaleClick ~= click or applierDestroyed then return end   -- clicked again since
+			if CUSTOM.hudScaleClicks[who or "OUI"] ~= click or applierDestroyed then return end   -- clicked again since
 			-- Wait out a UI write in progress: it would put the old size back
 			Wait.condition(function()
-				if hudOff or CUSTOM.hudScaleClick ~= click then return end
-				for _, id in ipairs({ "TokenApplier_hud_root", "TokenApplier_hud_restore" }) do
-					HUD.setAttribute(id, "offsetXY", CUSTOM.hudXY())
-					HUD.setAttribute(id, "scale",    CUSTOM.scaleXml())
-				end
+				if hudOff or CUSTOM.hudScaleClicks[who or "OUI"] ~= click then return end
+				VIEW.run(who, function()
+					for _, id in ipairs({ "TokenApplier_hud_root", "TokenApplier_hud_restore" }) do
+						HUD.setAttribute(id, "offsetXY", CUSTOM.hudXY())
+						HUD.setAttribute(id, "scale",    CUSTOM.scaleXml())
+					end
+				end)
 			end, function() return not UI.loading end)
 		end, CUSTOM.hudScaleWait)
 	end
@@ -1983,8 +2282,7 @@
 		CUSTOM.dynLayout = CUSTOM.dynLayout % #CUSTOM.dynLayouts + 1
 		ARRANGE.on, ARRANGE.picked = false, nil   -- arranging only makes sense on Custom
 		saveState()
-		rebuildXML()
-		rebuildHUD()
+		VIEW.rebuild()
 	end
 
 	-- ── Arrange the Custom layout (#101 Layout 4) ──
@@ -2002,6 +2300,43 @@
 			btn_heightDown = "heightDown", btn_arrangeEmpty = "empty" },
 	}
 
+	-- ── Per-viewer values (#58 stage 2) ── { name, get, set }: what VIEW.run swaps in and out.
+	-- A new per-viewer setting = one line here (+ VIEW.SAVED if it should be kept between sessions).
+	-- Everything not listed (history, tokens, template, HUD: ON/OFF, Debug, Drop Template, 3D Preview,
+	-- Default Scale) is shared by the whole table.
+	VIEW.FIELDS = {
+		{ "settingsOpen",    function() return settingsOpen end,        function(v) settingsOpen = v end },
+		{ "customOpen",      function() return CUSTOM.open end,         function(v) CUSTOM.open = v end },
+		{ "selectColor",     function() return CUSTOM.selectColor end,  function(v) CUSTOM.selectColor = v end },
+		{ "opaque",          function() return uiOpaque end,            function(v) uiOpaque = v end },
+		{ "bg",              function() return CUSTOM.bg end,           function(v) CUSTOM.bg = v end },
+		{ "dynLayout",       function() return CUSTOM.dynLayout end,    function(v) CUSTOM.dynLayout = v end },
+		{ "customLayout",
+			function()
+				local out, L = {}, CUSTOM.dynLayouts[4]
+				for _, k in ipairs(CUSTOM.dynKeys) do out[k] = { L[k][1], L[k][2] } end
+				return out
+			end,
+			function(v)
+				if type(v) ~= "table" then return end
+				for _, k in ipairs(CUSTOM.dynKeys) do
+					if v[k] then CUSTOM.dynLayouts[4][k] = { v[k][1], v[k][2] } end
+				end
+			end },
+		{ "hudScale",        function() return CUSTOM.hudScale end,     function(v) CUSTOM.hudScale = v end },
+		{ "hudPos",          function() return hudRootOffsetXY end,     function(v) hudRootOffsetXY = v end },
+		{ "drag",            function() return hudDraggable end,        function(v) hudDraggable = v end },
+		{ "place",           function() return hudPlacementMode end,    function(v) hudPlacementMode = v end },
+		{ "visible",         function() return hudVisible end,          function(v) hudVisible = v end },
+		{ "hideSetTemplate", function() return hideSetTemplate end,     function(v) hideSetTemplate = v end },
+		{ "page",            function() return historyPage end,         function(v) historyPage = v end },
+		{ "deleting",        function() return historyEditMode end,     function(v) historyEditMode = v end },
+		{ "moving",          function() return MOVE.on end,             function(v) MOVE.on = v end },
+		{ "movePicked",      function() return MOVE.picked end,         function(v) MOVE.picked = v end },
+		{ "arranging",       function() return ARRANGE.on end,          function(v) ARRANGE.on = v end },
+		{ "arrangePicked",   function() return ARRANGE.picked end,      function(v) ARRANGE.picked = v end },
+	}
+
 	-- The Custom layout's free cell {col, row} (11 buttons in 12 cells)
 	function ARRANGE.freeCell()
 		local L, used = CUSTOM.dynLayouts[4], {}
@@ -2012,8 +2347,7 @@
 	end
 
 	local function arrangeRefresh()
-		rebuildXML()
-		rebuildHUD()
+		VIEW.rebuild()   -- arranging is per viewer (#58)
 	end
 
 	function ARRANGE.stop()
@@ -2043,27 +2377,29 @@
 
 	-- ── Reset all customisation (#120): selection colour, background, token button layout (+ the Custom
 	-- arrangement) and HUD scale back to how the mod ships. Two clicks, like Clear history: the first arms
-	-- it (red "Sure?"), a second click by the same player within REMOVE_CONFIRM_TIME does it.
+	-- it (red "Sure?"), a second click by the same player within CFG.REMOVE_CONFIRM_TIME does it.
 	local RESET_ALL_LABEL = { oui = "Reset all", hud = "Reset all" }
 	local resetConfirm = nil   -- { color = playerColor } while waiting for the second click
 
 	local function setResetAllLook(ouiText, hudText, styleName)
-		setButtonLook(self.UI, "resetCustomiseBtn", ouiText, styleName)
+		setButtonLook(OUI, "resetCustomiseBtn", ouiText, styleName)
 		if not hudOff then setHudButtonLook("TokenApplier_hud_resetCustomiseBtn", hudText, styleName) end
 	end
 
+	-- Resets only the clicker's own look (#58): the object's, or that player's HUD
 	function btn_resetCustomise(player, _)
 		local playerColor = (type(player) == "userdata" and player.color) or (type(player) == "string" and player) or "any"
-		if not (resetConfirm and resetConfirm.color == playerColor) then
-			local thisConfirm = { color = playerColor }
+		local who = VIEW.current
+		if not (resetConfirm and resetConfirm.color == playerColor and resetConfirm.viewer == who) then
+			local thisConfirm = { color = playerColor, viewer = who }
 			resetConfirm = thisConfirm
-			setResetAllLook("Sure? Click again", "Sure? Again", CLEAR_ARMED_STYLE)
+			setResetAllLook("Sure? Click again", "Sure? Again", CFG.CLEAR_ARMED_STYLE)
 			Wait.time(function()
 				if resetConfirm == thisConfirm and not applierDestroyed then
 					resetConfirm = nil
-					setResetAllLook(RESET_ALL_LABEL.oui, RESET_ALL_LABEL.hud, "settingsItem")
+					VIEW.run(who, setResetAllLook, RESET_ALL_LABEL.oui, RESET_ALL_LABEL.hud, "settingsItem")
 				end
-			end, REMOVE_CONFIRM_TIME)
+			end, CFG.REMOVE_CONFIRM_TIME)
 			return
 		end
 		-- Second click: confirmed. One save + one rebuild of each UI puts every value back on screen.
@@ -2075,10 +2411,9 @@
 		CUSTOM.dynLayout   = CUSTOM.defaults.dynLayout
 		for k, v in pairs(CUSTOM.defaults.custom) do CUSTOM.dynLayouts[4][k] = { v[1], v[2] } end
 		CUSTOM.hudScale      = CUSTOM.defaults.hudScale
-		CUSTOM.hudScaleClick = nil   -- drop a HUD resize still waiting from a – / + click
+		CUSTOM.hudScaleClicks[who or "OUI"] = nil   -- drop a HUD resize still waiting from a – / + click
 		saveState()
-		rebuildXML()
-		rebuildHUD()
+		VIEW.rebuild()
 	end
 
 	function btn_toggleArrange(_, _)
@@ -2101,7 +2436,7 @@
 			HUD.show("TokenApplier_hud_setTemplate")
 		end
 		setHudToggle("TokenApplier_hud_templateVis", not hideSetTemplate)   -- #108: no HUD rebuild
-		rebuildXML()   -- the object's own Set Template button (an object rebuild is small, and its colours are always right)
+		if OUI.on() then rebuildXML() end   -- the object's own Set Template button (an object rebuild is small, and its colours are always right)
 	end
 	
 	function btn_toggleDropTemplate(_, _)
@@ -2113,10 +2448,9 @@
 	-- Rebuilds both UIs so everything is drawn fresh in the new colours (and the tooltips below).
 	function btn_toggleOpacity(_, _)
 		uiOpaque = not uiOpaque
-		applyOpacity()
+		CUSTOM.applySelectColor()   -- recolours BTN_STYLE (runs applyOpacity) and notes it for VIEW
 		saveState()
-		rebuildXML()
-		rebuildHUD()
+		VIEW.rebuild()   -- only whoever switched it (#58)
 	end
 
 	-- OUI setting: spawn a 3D copy of image-less templates next to the TA
@@ -2134,29 +2468,32 @@
 	-- Hides the dynamic panel and resets selection state.
 	-- Replaces clearAllDynamicButtons().
 	function hideDynamicPanel()
-		if ARRANGE.on then return end   -- arranging the Custom layout keeps the buttons up, model or not (#101)
+		if VIEW.any("arranging") then return end   -- someone arranging the Custom layout keeps the buttons up, model or not (#101)
 		if not dynPanelVisible then return end
-		self.UI.hide("dynamicPanel")
+		OUI.hide("dynamicPanel")
 		HUD.hide("TokenApplier_hud_dynPanel")
 		dynPanelVisible   = false
 		lastSelectedGUID  = nil
 		selectedTokenGUID = nil
 	end
+	hideDynamicPanel = VIEW.everyone(hideDynamicPanel)   -- one shared panel for now (stage 3 makes it per player)
 
 	-- Activates the dynamic panel via .show() (not setAttribute) — .show() is the only mechanism that reliably shows this panel on its very first
 	-- activation. Guarded so it's never called while already visible, which avoids retriggering the Grow animation during normal gameplay/polling.
 	local function activateDynamicPanel()
 		if dynPanelVisible then return end
-		self.UI.show("dynamicPanel")
+		OUI.show("dynamicPanel")
 		HUD.show("TokenApplier_hud_dynPanel")
 		dynPanelVisible = true
 	end
+	activateDynamicPanel = VIEW.everyone(activateDynamicPanel)
 
-	-- Line up / Radial label on both UIs (the style never changes, see LINEUP)
+	-- Line up / Radial label on both UIs (the style never changes, see CFG.LINEUP)
 	local function setLineUpLabel(isLineUp)
-		self.UI.setAttribute("dynLineUpToggle_text", "text", LINEUP.oui[isLineUp])
-		HUD.setAttribute("TokenApplier_hud_dynLineUpToggle_text", "text", LINEUP.hud[isLineUp])
+		OUI.setAttribute("dynLineUpToggle_text", "text", CFG.LINEUP.oui[isLineUp])
+		HUD.setAttribute("TokenApplier_hud_dynLineUpToggle_text", "text", CFG.LINEUP.hud[isLineUp])
 	end
+	setLineUpLabel = VIEW.everyone(setLineUpLabel)
 
 	-- Shows the dynamic panel populated for the given target model.
 	-- Replaces showDynamicButtons().
@@ -2197,7 +2534,7 @@
 		local tinted = tint and (tint.r < 0.95 or tint.g < 0.95 or tint.b < 0.95)
 		local url = ""
 		if type(img) == "string" and img ~= "" and not img:find(BLANK_IMAGE_ID, 1, true)
-			and imageCheck[img] ~= "unsupported" and not (NAME_ONLY_TYPES[obj.name] and tinted) then
+			and imageCheck[img] ~= "unsupported" and not (CFG.NAME_ONLY_TYPES[obj.name] and tinted) then
 			url = img
 		end
 		DYN_SLOT.images[tGUID] = url
@@ -2210,7 +2547,7 @@
 		local s      = BTN_STYLE[isSelected and "dynSlotSelected" or "dynSlot"]
 		local shadow = isSelected and DYN_SLOT.shadowOn or DYN_SLOT.shadowOff
 		local ouiId, hudId = "dynSlot_" .. i, "TokenApplier_hud_dynSlot_" .. i
-		for _, pair in ipairs({ { self.UI, ouiId }, { HUD, hudId } }) do
+		for _, pair in ipairs({ { OUI, ouiId }, { HUD, hudId } }) do
 			local ui, id = pair[1], pair[2]
 			ui.setAttribute(id,           "colors",    s.colors)
 			ui.setAttribute(id,           "textColor", s.textColor)
@@ -2219,10 +2556,10 @@
 		end
 		if not tGUID then return end
 		local name = stripBBCode(getTokenName(tGUID))
-		self.UI.setAttribute(ouiId .. "_text", "text", shortName(name, 22, 2))
+		OUI.setAttribute(ouiId .. "_text", "text", shortName(name, 22, 2))
 		HUD.setAttribute(hudId .. "_text",      "text", shortName(name, 28, 1))   -- one line, much more of the name
 		local url = DYN_SLOT.imageFor(tGUID)
-		for _, pair in ipairs({ { self.UI, ouiId }, { HUD, hudId } }) do
+		for _, pair in ipairs({ { OUI, ouiId }, { HUD, hudId } }) do
 			local ui, id = pair[1], pair[2]
 			if url ~= "" then ui.setAttribute(id .. "_img", "image", url) end
 			ui.setAttribute(id .. "_img", "active", url ~= "" and "True" or "False")
@@ -2232,35 +2569,37 @@
 	local function refreshSlotHighlights()
 		local tokens = lastSelectedGUID and findTokensForTarget(lastSelectedGUID) or {}
 		for i, tGUID in ipairs(tokens) do
-			if i > MAX_TOKENS then break end
+			if i > CFG.MAX_TOKENS then break end
 			DYN_SLOT.paint(i, nil, selectedTokenGUID == tGUID)   -- colours + shadow only
 		end
 	end
+	refreshSlotHighlights = VIEW.all(refreshSlotHighlights)   -- the selected colour is per viewer
 
 	-- Shows/hides the ‹ › arrows and page dots (OUI + HUD) to match the current page.
 	-- Dots change their background (colors), which updates reliably in place — unlike text colour.
 	local function refreshHistoryNav()
 		local pages = historyPageCount()
 		local function vis(ouiId, hudId, on)
-			if on then self.UI.show(ouiId) ; HUD.show(hudId)
-			else       self.UI.hide(ouiId) ; HUD.hide(hudId) end
+			if on then OUI.show(ouiId) ; HUD.show(hudId)
+			else       OUI.hide(ouiId) ; HUD.hide(hudId) end
 		end
 		vis("histPrev", "TokenApplier_hud_histPrev", historyPage > 0)
 		vis("histNext", "TokenApplier_hud_histNext", historyPage < pages - 1)
 		vis("histDots", "TokenApplier_hud_histDots", pages > 1)
-		for p = 1, HISTORY_PAGES do
+		for p = 1, CFG.HISTORY_PAGES do
 			vis("histDot" .. p, "TokenApplier_hud_histDot" .. p, p <= pages)
 			local s = BTN_STYLE[(p - 1 == historyPage) and "historyDotOn" or "historyDotOff"]
-			self.UI.setAttribute("histDot" .. p,       "colors", s.colors)
+			OUI.setAttribute("histDot" .. p,       "colors", s.colors)
 			HUD.setAttribute("TokenApplier_hud_histDot" .. p,     "colors", s.colors)
 		end
 		-- Main HUD backdrop (#100) widens to take in the ‹ › arrows once there's a 2nd page
 		if CUSTOM.bgOn() then HUD.setAttribute("TokenApplier_hud_mainBg", "width", CUSTOM.mainBgW(pages)) end
 	end
+	refreshHistoryNav = VIEW.all(refreshHistoryNav)   -- each viewer's own page
 
 	--refresh history slots using setAttribute system (prevent need for rebuilds)
 	refreshHistorySlots = function()
-		for i = 1, HISTORY_SLOTS do
+		for i = 1, CFG.HISTORY_SLOTS do
 			local entry    = tokenHistory[histIndex(i)]
 			local isActive = entry and (templateJSON == entry.json)
 			local style    = isActive and "histSelected" or (entry and "historySlot" or "ghost")
@@ -2279,22 +2618,22 @@
 			local tooltipText = historyTooltip(entry)
 
 			-- Size badge (OUI + HUD): shown only for large/massive templates
-			self.UI.setAttribute("histBtn" .. i .. "_warn",      "active", sc and "True" or "False")
+			OUI.setAttribute("histBtn" .. i .. "_warn",      "active", sc and "True" or "False")
 			HUD.setAttribute("TokenApplier_hud_hist_" .. i .. "_warn",      "active", sc and "True" or "False")
 			if sc then
-				self.UI.setAttribute("histBtn" .. i .. "_warn",  "color",  SIZE_BADGE_COLOR[sc])
-				HUD.setAttribute("TokenApplier_hud_hist_" .. i .. "_warn",  "color",  SIZE_BADGE_COLOR[sc])
+				OUI.setAttribute("histBtn" .. i .. "_warn",  "color",  CFG.SIZE_BADGE_COLOR[sc])
+				HUD.setAttribute("TokenApplier_hud_hist_" .. i .. "_warn",  "color",  CFG.SIZE_BADGE_COLOR[sc])
 			end
 
 			-- OUI slot
-			self.UI.setAttribute("histBtn" .. i,         "colors",    BTN_STYLE[style].colors)
-			self.UI.setAttribute("histBtn" .. i,         "textColor", BTN_STYLE[style].textColor)
-			self.UI.setAttribute("histBtn" .. i,         "tooltip",   tooltipText)
-			self.UI.setAttribute("histBtn" .. i .. "_img", "image",   imgURL)
-			self.UI.setAttribute("histBtn" .. i .. "_img", "active",  hasImage and "True" or "False")
-			self.UI.setAttribute("histBtn" .. i .. "_txt", "text",    txtLabel)
-			self.UI.setAttribute("histBtn" .. i .. "_txt", "color",   txtColor)
-			self.UI.setAttribute("histBtn" .. i .. "_txt", "active",  hasImage and "False" or "True")
+			OUI.setAttribute("histBtn" .. i,         "colors",    BTN_STYLE[style].colors)
+			OUI.setAttribute("histBtn" .. i,         "textColor", BTN_STYLE[style].textColor)
+			OUI.setAttribute("histBtn" .. i,         "tooltip",   tooltipText)
+			OUI.setAttribute("histBtn" .. i .. "_img", "image",   imgURL)
+			OUI.setAttribute("histBtn" .. i .. "_img", "active",  hasImage and "True" or "False")
+			OUI.setAttribute("histBtn" .. i .. "_txt", "text",    txtLabel)
+			OUI.setAttribute("histBtn" .. i .. "_txt", "color",   txtColor)
+			OUI.setAttribute("histBtn" .. i .. "_txt", "active",  hasImage and "False" or "True")
 
 			-- HUD slot
 			HUD.setAttribute("TokenApplier_hud_hist_" .. i,              "colors",    BTN_STYLE[style].colors)
@@ -2311,16 +2650,16 @@
 			local ouiStrip = HIST_LOOK.stripName(entry, HIST_LOOK.ouiStripChars)
 			local hudStrip = HIST_LOOK.stripName(entry, HIST_LOOK.hudStripChars)
 			-- show()/hide(), not setAttribute "active": a Panel built hidden can ignore its first setAttribute show
-			self.UI.setAttribute("histBtn" .. i .. "_nameTxt", "text", ouiStrip)
+			OUI.setAttribute("histBtn" .. i .. "_nameTxt", "text", ouiStrip)
 			-- Picked slot (Move History): its name plate hides so the white ring shows all round
-			if ouiStrip ~= "" and not picked then self.UI.show("histBtn" .. i .. "_name") else self.UI.hide("histBtn" .. i .. "_name") end
+			if ouiStrip ~= "" and not picked then OUI.show("histBtn" .. i .. "_name") else OUI.hide("histBtn" .. i .. "_name") end
 			HUD.setAttribute("TokenApplier_hud_hist_" .. i .. "_nameTxt", "text", hudStrip)
 			if hudStrip ~= "" and not picked then HUD.show("TokenApplier_hud_hist_" .. i .. "_name") else HUD.hide("TokenApplier_hud_hist_" .. i .. "_name") end
 
 			-- OUI delete overlay slot
 			local delEntry = tokenHistory[histIndex(i)]
 			if delEntry and delEntry.imageURL and delEntry.imageURL ~= "" then
-				self.UI.setAttribute("delBtn" .. i, "image", delEntry.imageURL)
+				OUI.setAttribute("delBtn" .. i, "image", delEntry.imageURL)
 			end
 
 			-- HUD delete overlay slot  
@@ -2329,13 +2668,15 @@
 			end
 			
 			-- Update overlay slot images
-			self.UI.setAttribute("delBtn" .. i .. "_img",        "image",  imgURL)
-			self.UI.setAttribute("delBtn" .. i .. "_img",        "active", hasImage and "True" or "False")
+			OUI.setAttribute("delBtn" .. i .. "_img",        "image",  imgURL)
+			OUI.setAttribute("delBtn" .. i .. "_img",        "active", hasImage and "True" or "False")
 			HUD.setAttribute("TokenApplier_hud_delBtn" .. i .. "_img",      "image",  imgURL)
 			HUD.setAttribute("TokenApplier_hud_delBtn" .. i .. "_img",      "active", hasImage and "True" or "False")
 		end
 		refreshHistoryNav()
 	end
+	-- Shared history, but each viewer shows its own page, Move pick and selection colour (#58)
+	refreshHistorySlots = VIEW.all(refreshHistorySlots)
 
 	--improved dyn_btn animations
 	function refreshDynamicPanelSlots(targetGUID)
@@ -2343,22 +2684,22 @@
 		local count  = #tokens
 
 		-- HUD Remove All sits right under the last token name (#96)
-		HUD.setAttribute("TokenApplier_hud_dynRemoveAll", "offsetXY", HUD_DYN.slotX .. " " .. HUD_DYN.removeAllY(math.min(count, MAX_TOKENS)))
+		HUD.setAttribute("TokenApplier_hud_dynRemoveAll", "offsetXY", HUD_DYN.slotX .. " " .. HUD_DYN.removeAllY(math.min(count, CFG.MAX_TOKENS)))
 
 		local showSpread = count >= 2 or ARRANGE.on   -- (arranging Custom shows them so they can be moved)
-		self.UI.setAttribute("dynSpreadUp",     "active", showSpread and "True" or "False")
-		self.UI.setAttribute("dynSpreadDown",   "active", showSpread and "True" or "False")
+		OUI.setAttribute("dynSpreadUp",     "active", showSpread and "True" or "False")
+		OUI.setAttribute("dynSpreadDown",   "active", showSpread and "True" or "False")
 		HUD.setAttribute("TokenApplier_hud_dynSpreadUp",   "active", showSpread and "True" or "False")
 		HUD.setAttribute("TokenApplier_hud_dynSpreadDown", "active", showSpread and "True" or "False")
 
-		for i = 1, MAX_TOKENS do
+		for i = 1, CFG.MAX_TOKENS do
 			local slotActive = (i <= count) and not ARRANGE.on   -- token rows hide while arranging Custom (#101)
 			local tGUID      = tokens[i]
 			local slotId     = "dynSlot_" .. i
 			local hudSlotId  = "TokenApplier_hud_dynSlot_" .. i
 
-			self.UI.setAttribute(slotId,              "active", slotActive and "True" or "False")
-			self.UI.setAttribute("dynRemove_" .. i,   "active", slotActive and "True" or "False")
+			OUI.setAttribute(slotId,              "active", slotActive and "True" or "False")
+			OUI.setAttribute("dynRemove_" .. i,   "active", slotActive and "True" or "False")
 			HUD.setAttribute(hudSlotId,                "active", slotActive and "True" or "False")
 			HUD.setAttribute("TokenApplier_hud_dynRemove_" .. i, "active", slotActive and "True" or "False")
 
@@ -2370,6 +2711,7 @@
 			end
 		end
 	end
+	refreshDynamicPanelSlots = VIEW.all(refreshDynamicPanelSlots)   -- per viewer: Arrange + selection colour
 
 
 
@@ -2409,7 +2751,7 @@
 	    table.insert(lines,   ' width="448" height="' .. (228 + (HIST_LOOK.ouiRowGap - 2)) .. '"')
 	    table.insert(lines,   ' color="#00000000">')
 	    table.insert(lines, '  <GridLayout cellSize="110 110" spacing="2 ' .. HIST_LOOK.ouiRowGap .. '" startCorner="UpperLeft" startAxis="Horizontal" childAlignment="UpperLeft" width="448" height="' .. (228 + (HIST_LOOK.ouiRowGap - 2)) .. '">')
-	   for i = 1, HISTORY_SLOTS do
+	   for i = 1, CFG.HISTORY_SLOTS do
 			local entry    = tokenHistory[histIndex(i)]
 			local isActive = entry and (templateJSON == entry.json)
 			local style    = isActive and "histSelected" or (entry and "historySlot" or "ghost")
@@ -2457,7 +2799,7 @@
 		table.insert(lines, '  width="448" height="' .. (228 + (HIST_LOOK.ouiRowGap - 2)) .. '"')
 		table.insert(lines, '  color="#00000000">')
 		table.insert(lines, '  <GridLayout cellSize="110 110" spacing="2 ' .. HIST_LOOK.ouiRowGap .. '" startCorner="UpperLeft" startAxis="Horizontal" childAlignment="UpperLeft" width="448" height="' .. (228 + (HIST_LOOK.ouiRowGap - 2)) .. '">')
-		for i = 1, HISTORY_SLOTS do
+		for i = 1, CFG.HISTORY_SLOTS do
 			local entry = tokenHistory[histIndex(i)]
 			table.insert(lines, '    <Button id="delBtn' .. i .. '"')
 			table.insert(lines, '      onClick="btn_deleteHistory_' .. i .. '"')
@@ -2488,7 +2830,7 @@
 		table.insert(lines, ouiArrow("histNext", "btn_historyNext", "Older tokens", "&gt;",  229, historyPage < hPages - 1))
 		-- Page dots in the gap between Add Token and the history (only when there's more than one page)
 		table.insert(lines, '<HorizontalLayout id="histDots" position="0 -258 -30" rotation="0 0 0" width="96" height="12" spacing="8" childAlignment="MiddleCenter" childForceExpandWidth="false" childForceExpandHeight="false" active="' .. (hPages > 1 and "True" or "False") .. '">')
-		for p = 1, HISTORY_PAGES do
+		for p = 1, CFG.HISTORY_PAGES do
 			table.insert(lines, '  <Button id="histDot' .. p .. '" onClick="btn_historyPage_' .. p .. '" '
 				.. btnStyle((p - 1 == historyPage) and "historyDotOn" or "historyDotOff")
 				.. ' preferredWidth="12" preferredHeight="12" tooltip="Page ' .. p .. '" active="' .. (p <= hPages and "True" or "False") .. '" />')
@@ -2525,9 +2867,9 @@
 		table.insert(lines, '  position="-350 -352 -20"')
 		table.insert(lines, '  rotation="0 0 0"')
 		table.insert(lines, '  width="222" height="172"')  -- title 20 + 3 rows × 44 + 3 gaps × 4 + 8 padding
-		table.insert(lines, '  color="' .. op(SETTINGS_PANEL_COLOR) .. '">')
+		table.insert(lines, '  color="' .. op(CFG.SETTINGS_PANEL_COLOR) .. '">')
 		table.insert(lines, '  <VerticalLayout spacing="4" padding="4 4 4 4" childAlignment="UpperCenter" childForceExpandHeight="false">')
-		table.insert(lines, '    <Text text="Token History" color="' .. SETTINGS_TITLE_COLOR .. '" fontSize="14" fontStyle="Bold" alignment="MiddleCenter" preferredWidth="214" preferredHeight="20" />')
+		table.insert(lines, '    <Text text="Token History" color="' .. CFG.SETTINGS_TITLE_COLOR .. '" fontSize="14" fontStyle="Bold" alignment="MiddleCenter" preferredWidth="214" preferredHeight="20" />')
 		-- Default token scale (first, under the title)
 		-- Stepper layout: label on the left, [–][+] side by side on the right
 		table.insert(lines, '    <HorizontalLayout spacing="4" childAlignment="MiddleCenter" preferredHeight="44">')
@@ -2542,16 +2884,16 @@
 		table.insert(lines, '        fontSize="22" preferredWidth="44" preferredHeight="44">+</Button>')
 		table.insert(lines, '    </HorizontalLayout>')
 		-- Edit History: double height, filling Clear History's space; splits into two rows in edit mode (setHistoryEditMode)
-		local eStyle = historyEditMode and EDIT_ON_STYLE or EDIT_OFF_STYLE
-		table.insert(lines, '    <Button id="editHistoryBtn" onClick="btn_toggleHistoryEdit" tooltip="Delete History: click slots to remove them" ' .. btnStyle(eStyle) .. ' fontSize="20" preferredWidth="214" preferredHeight="' .. (historyEditMode and HIST_LOOK.editH.ouiShort or HIST_LOOK.editH.ouiTall) .. '"><Text id="editHistoryBtn_text" offsetXY="0 ' .. (historyEditMode and -2 or 0) .. '" text="' .. (historyEditMode and HUD_EDIT_ON_LABEL or HUD_EDIT_OFF_LABEL) .. '" color="' .. BTN_STYLE[eStyle].textColor .. '" fontSize="20" /></Button>')
+		local eStyle = historyEditMode and CFG.EDIT_ON_STYLE or CFG.EDIT_OFF_STYLE
+		table.insert(lines, '    <Button id="editHistoryBtn" onClick="btn_toggleHistoryEdit" tooltip="Delete History: click slots to remove them" ' .. btnStyle(eStyle) .. ' fontSize="20" preferredWidth="214" preferredHeight="' .. (historyEditMode and HIST_LOOK.editH.ouiShort or HIST_LOOK.editH.ouiTall) .. '"><Text id="editHistoryBtn_text" offsetXY="0 ' .. (historyEditMode and -2 or 0) .. '" text="' .. (historyEditMode and CFG.HUD_EDIT_ON_LABEL or CFG.HUD_EDIT_OFF_LABEL) .. '" color="' .. BTN_STYLE[eStyle].textColor .. '" fontSize="20" /></Button>')
 		-- Clear History: last, and only shown while Edit History is live. Two-click confirm (see btn_clearHistory)
-		table.insert(lines, '    <Button id="clearHistoryBtn" onClick="btn_clearHistory" tooltip="Clear all token history and reset template (click twice to confirm)" ' .. btnStyle(CLEAR_HISTORY_STYLE) .. ' fontSize="20" preferredWidth="214" preferredHeight="44" active="' .. (historyEditMode and "True" or "False") .. '"><Text id="clearHistoryBtn_text" text="' .. CLEAR_HISTORY_LABEL .. '" color="' .. BTN_STYLE[CLEAR_HISTORY_STYLE].textColor .. '" resizeTextForBestFit="true" resizeTextMinSize="10" resizeTextMaxSize="20" /></Button>')
+		table.insert(lines, '    <Button id="clearHistoryBtn" onClick="btn_clearHistory" tooltip="Clear all token history and reset template (click twice to confirm)" ' .. btnStyle(CFG.CLEAR_HISTORY_STYLE) .. ' fontSize="20" preferredWidth="214" preferredHeight="44" active="' .. (historyEditMode and "True" or "False") .. '"><Text id="clearHistoryBtn_text" text="' .. CFG.CLEAR_HISTORY_LABEL .. '" color="' .. BTN_STYLE[CFG.CLEAR_HISTORY_STYLE].textColor .. '" resizeTextForBestFit="true" resizeTextMinSize="10" resizeTextMaxSize="20" /></Button>')
 		-- Row 3: Move History (#104). Steps aside for Clear All History in delete mode (setHistoryEditMode).
 		local mvStyle = MOVE.on and "pressed" or "settingsItem"
 		table.insert(lines, '    <Button id="moveHistoryBtn" onClick="btn_toggleHistoryMove" ' .. btnStyle(mvStyle)
 			.. ' fontSize="20" preferredWidth="214" preferredHeight="' .. HIST_LOOK.editH.ouiShort .. '" active="' .. (historyEditMode and "False" or "True") .. '"'
 			.. ' tooltip="Move History: click a slot, then another, to swap them">'
-			.. '<Text id="moveHistoryBtn_text" offsetXY="0 ' .. (MOVE.on and -2 or 0) .. '" text="' .. MOVE_LABEL[MOVE.on] .. '" color="' .. BTN_STYLE[mvStyle].textColor .. '" fontSize="20" /></Button>')
+			.. '<Text id="moveHistoryBtn_text" offsetXY="0 ' .. (MOVE.on and -2 or 0) .. '" text="' .. CFG.MOVE_LABEL[MOVE.on] .. '" color="' .. BTN_STYLE[mvStyle].textColor .. '" fontSize="20" /></Button>')
 		table.insert(lines, '  </VerticalLayout>')
 		table.insert(lines, '</Panel>')
 
@@ -2566,7 +2908,7 @@
 		table.insert(lines, '  width="216" height="160"')  -- title 20 + 3 rows × 40 + 3 gaps × 4 + 8 padding
 		table.insert(lines, '  color="' .. op("#1A1A1AF2") .. '">')
 		table.insert(lines, '  <VerticalLayout spacing="4" padding="4 4 4 4" childAlignment="UpperCenter">')
-		table.insert(lines, '    <Text text="Token Creation" color="' .. SETTINGS_TITLE_COLOR .. '" fontSize="14" fontStyle="Bold" alignment="MiddleCenter" preferredWidth="208" preferredHeight="20" />')
+		table.insert(lines, '    <Text text="Token Creation" color="' .. CFG.SETTINGS_TITLE_COLOR .. '" fontSize="14" fontStyle="Bold" alignment="MiddleCenter" preferredWidth="208" preferredHeight="20" />')
 		table.insert(lines, '    <Button onClick="btn_toggleDropTemplate"')
 		table.insert(lines, '      tooltip="Enable or disable dropping objects onto TC to set template"')
 		table.insert(lines, '      ' .. btnStyle(dropTemplateEnabled and "toggleOn" or "toggleOff"))
@@ -2595,7 +2937,7 @@
 		table.insert(lines, '  position="-460 -475 -25"')
 		table.insert(lines, '  rotation="0 0 0"')
 		table.insert(lines, '  width="448" height="58"') 	-- 1 row × 50 + 8 padding
-		table.insert(lines, '  color="' .. op(SETTINGS_PANEL_COLOR) .. '">')
+		table.insert(lines, '  color="' .. op(CFG.SETTINGS_PANEL_COLOR) .. '">')
 		-- [ HUD: ON (290) ][ Opaque (146) ] — 290 + 4 gap + 146 = 440 (panel 448 − 8 padding)
 		table.insert(lines, '  <HorizontalLayout spacing="4" padding="4 4 4 4" childAlignment="MiddleCenter">')
 		local hStyle = hudOff and "toggleOff" or "toggleOn"
@@ -2608,7 +2950,7 @@
 		local oStyle = uiOpaque and "toggleOn" or "toggleOff"
 		table.insert(lines, '    <Button id="opacityToggleBtn"')
 		table.insert(lines, '      onClick="btn_toggleOpacity"')
-		table.insert(lines, '      tooltip="' .. OPAQUE_TOOLTIP[uiOpaque] .. '"')
+		table.insert(lines, '      tooltip="' .. CFG.OPAQUE_TOOLTIP[uiOpaque] .. '"')
 		table.insert(lines, '      ' .. btnStyle(oStyle))
 		table.insert(lines, '      fontSize="18" preferredWidth="146" preferredHeight="50"')
 		table.insert(lines, '      ><Text text="' .. (uiOpaque and "Opaque: ON" or "Opaque: OFF") .. '" color="' .. BTN_STYLE[oStyle].textColor .. '" fontSize="18" /></Button>')
@@ -2627,37 +2969,20 @@
 
 		table.insert(lines, '<Panel id="customisePanel"')
 		table.insert(lines, '  active="' .. ((settingsOpen and CUSTOM.open) and "True" or "False") .. '"')
-		table.insert(lines, '  position="-460 -83 -20" rotation="0 0 0" width="448" height="270"')   -- bottom edge stays at -218; the Reset all row (#120) grew it upwards
-		table.insert(lines, '  color="' .. op(SETTINGS_PANEL_COLOR) .. '">')
+		table.insert(lines, '  position="-460 -129 -20" rotation="0 0 0" width="448" height="178"')   -- bottom edge stays at -218 (y = -218 + height / 2); 2 rows fewer since #58
+		table.insert(lines, '  color="' .. op(CFG.SETTINGS_PANEL_COLOR) .. '">')
 		table.insert(lines, '  <VerticalLayout spacing="6" padding="8 8 8 8" childAlignment="UpperCenter" childForceExpandHeight="false">')
-		table.insert(lines, '    <Text text="Selection colour" color="' .. SETTINGS_TITLE_COLOR .. '" fontSize="14" fontStyle="Bold" alignment="MiddleCenter" preferredWidth="432" preferredHeight="20" />')
+		table.insert(lines, '    <Text text="Selection colour" color="' .. CFG.SETTINGS_TITLE_COLOR .. '" fontSize="14" fontStyle="Bold" alignment="MiddleCenter" preferredWidth="432" preferredHeight="20" />')
 		-- [the colour itself, opens TTS's colour picker (#119)][Reset]: 200 + 100 + 6 = 306, like the rows below
 		table.insert(lines, '    <HorizontalLayout spacing="6" childAlignment="MiddleCenter" childForceExpandWidth="false" preferredHeight="40">')
 		table.insert(lines, '      ' .. CUSTOM.colourBtnXml('btn_pickSelectColor', 'preferredWidth="200" preferredHeight="40"'))
 		table.insert(lines, '      <Button onClick="btn_selectColorReset" ' .. btnStyle("settingsItem") .. ' fontSize="18" tooltip="Back to the default cyan" preferredWidth="100" preferredHeight="40">'
 			.. '<Text text="Reset" color="' .. BTN_STYLE.settingsItem.textColor .. '" fontSize="18" width="100" height="40" alignment="MiddleCenter" /></Button>')
 		table.insert(lines, '    </HorizontalLayout>')
-		-- Backgrounds row (#100): label + one button that cycles 0% / 50% / 100% (affects the HUD)
-		table.insert(lines, '    <HorizontalLayout spacing="6" childAlignment="MiddleCenter" childForceExpandWidth="false" preferredHeight="40">')
-		table.insert(lines, '      <Text text="HUD background" color="' .. SETTINGS_TITLE_COLOR .. '" fontSize="18" fontStyle="Bold" alignment="MiddleLeft" preferredWidth="200" preferredHeight="40" />')
-		table.insert(lines, '      <Button onClick="btn_cycleBackground" ' .. btnStyle("settingsItem") .. ' fontSize="18" tooltip="Fill the see-through gaps behind the HUD: 0% / 50% / 100% (click to cycle)" preferredWidth="100" preferredHeight="40">'
-			.. '<Text text="' .. CUSTOM.bgLevels[CUSTOM.bg].label .. '" color="' .. BTN_STYLE.settingsItem.textColor .. '" fontSize="18" width="100" height="40" alignment="MiddleCenter" /></Button>')
-		table.insert(lines, '    </HorizontalLayout>')
-		-- HUD scale row (#40): [–][100%][+], the % resets to 100%. Also here so a HUD that got too big
-		-- or too small to use can always be fixed from the object. 128 + 40 + 80 + 40 + 3 gaps of 6 = 306
-		local function scaleBtn(id, fn, label, tip, w)
-			return '      <Button' .. id .. ' onClick="' .. fn .. '" ' .. btnStyle("settingsItem") .. ' fontSize="18" tooltip="' .. tip .. '" preferredWidth="' .. w .. '" preferredHeight="40">'
-				.. '<Text' .. (id ~= "" and ' id="hudScaleBtn_text"' or '') .. ' text="' .. label .. '" color="' .. BTN_STYLE.settingsItem.textColor .. '" fontSize="18" width="' .. w .. '" height="40" alignment="MiddleCenter" /></Button>'
-		end
-		table.insert(lines, '    <HorizontalLayout spacing="6" childAlignment="MiddleCenter" childForceExpandWidth="false" preferredHeight="40">')
-		table.insert(lines, '      <Text text="HUD scale" color="' .. SETTINGS_TITLE_COLOR .. '" fontSize="18" fontStyle="Bold" alignment="MiddleLeft" preferredWidth="128" preferredHeight="40" />')
-		table.insert(lines, scaleBtn('', "btn_hudScaleDown", "–", "Smaller HUD", 40))
-		table.insert(lines, scaleBtn(' id="hudScaleBtn"', "btn_hudScaleReset", CUSTOM.scaleLabel(), "HUD size. Click to go back to 100%", 80))
-		table.insert(lines, scaleBtn('', "btn_hudScaleUp", "+", "Bigger HUD", 40))
-		table.insert(lines, '    </HorizontalLayout>')
+		-- (HUD background and HUD scale are each player's own now (#58), so they're only on the HUD)
 		-- Button layout row (#101): which arrangement the dynamic panel's buttons use (both UIs)
 		table.insert(lines, '    <HorizontalLayout spacing="6" childAlignment="MiddleCenter" childForceExpandWidth="false" preferredHeight="40">')
-		table.insert(lines, '      <Text text="Token buttons" color="' .. SETTINGS_TITLE_COLOR .. '" fontSize="18" fontStyle="Bold" alignment="MiddleLeft" preferredWidth="' .. (CUSTOM.dynLayouts[CUSTOM.dynLayout].custom and 140 or 200) .. '" preferredHeight="40" />')
+		table.insert(lines, '      <Text text="Token buttons" color="' .. CFG.SETTINGS_TITLE_COLOR .. '" fontSize="18" fontStyle="Bold" alignment="MiddleLeft" preferredWidth="' .. (CUSTOM.dynLayouts[CUSTOM.dynLayout].custom and 140 or 200) .. '" preferredHeight="40" />')
 		table.insert(lines, '      <Button onClick="btn_cycleDynLayout" ' .. btnStyle("settingsItem") .. ' fontSize="18" tooltip="Arrangement of the token buttons: Layout 1 (original), Layout 2 (pairs in columns: up on top, down below) or Layout 3 (grouped: all-token buttons in their own row above Line up). Click to switch" preferredWidth="100" preferredHeight="40">'
 			.. '<Text text="' .. CUSTOM.dynLayouts[CUSTOM.dynLayout].name .. '" color="' .. BTN_STYLE.settingsItem.textColor .. '" fontSize="18" width="100" height="40" alignment="MiddleCenter" /></Button>')
 		-- Arrange (Custom layout only): pick-and-swap the token buttons (#101 Layout 4)
@@ -2669,7 +2994,7 @@
 		table.insert(lines, '    </HorizontalLayout>')
 		-- Reset all (#120): everything above back to how the mod ships (two clicks)
 		table.insert(lines, '    <HorizontalLayout spacing="6" childAlignment="MiddleCenter" childForceExpandWidth="false" preferredHeight="40">')
-		table.insert(lines, '      <Button id="resetCustomiseBtn" onClick="btn_resetCustomise" ' .. btnStyle("settingsItem") .. ' fontSize="18" tooltip="Reset all customisation: selection colour, HUD background, token button layout (and your Custom arrangement) and HUD scale. Click twice to confirm" preferredWidth="306" preferredHeight="40">'
+		table.insert(lines, '      <Button id="resetCustomiseBtn" onClick="btn_resetCustomise" ' .. btnStyle("settingsItem") .. ' fontSize="18" tooltip="Reset the look of this object: selection colour and token button layout (and its Custom arrangement). Every player HUD has its own Reset all. Click twice to confirm" preferredWidth="306" preferredHeight="40">'
 			.. '<Text id="resetCustomiseBtn_text" text="' .. RESET_ALL_LABEL.oui .. '" color="' .. BTN_STYLE.settingsItem.textColor .. '" fontSize="18" width="306" height="40" alignment="MiddleCenter" /></Button>')
 		table.insert(lines, '    </HorizontalLayout>')
 		table.insert(lines, '  </VerticalLayout>')
@@ -2721,7 +3046,7 @@
 		-- Rename bar (#103): along the BOTTOM of Add Token (448 wide, y -170..-250), like the HUD's, hidden until
 		-- a history slot is right-clicked. Rounded background like the HUD panels (Panels can't round).
 		table.insert(lines, '<Panel id="renamePanel" active="False" position="0 -210 -32" rotation="0 0 0" width="448" height="80" color="#00000000">')
-		table.insert(lines, '  ' .. roundedPanelBg(448, 80, op(SETTINGS_PANEL_COLOR)))
+		table.insert(lines, '  ' .. roundedPanelBg(448, 80, op(CFG.SETTINGS_PANEL_COLOR)))
 		table.insert(lines, '  <HorizontalLayout spacing="8" padding="10 10 12 12" childAlignment="MiddleCenter" childForceExpandWidth="false">')
 		-- [name 262][Save 90][✕ 56] + 2 gaps of 8 = 424 (448 − 2 × 10 padding = 428)
 		table.insert(lines, '    <InputField id="renameInput" onEndEdit="btn_renameHistory" onValueChanged="btn_renameTyped" text=""'
@@ -2750,17 +3075,17 @@
 		
 		-- large token warning
 		local sizeWarning   = ""
-		if templateCache.byteSize > SIZE_MASSIVE then
+		if templateCache.byteSize > CFG.SIZE_MASSIVE then
 			sizeWarning = "\n⚠ Very large object"
-		elseif templateCache.byteSize > SIZE_LARGE then
+		elseif templateCache.byteSize > CFG.SIZE_LARGE then
 			sizeWarning = "\n⚠ Large object"
 		end
 		templateLabel = templateLabel .. sizeWarning
 		
 		-- ── Size warning panel ──
-		local warnText  = templateCache.byteSize > SIZE_MASSIVE and "⚠ Very large object — expect some lag" or "⚠ Large object"
-		local warnColor = op(templateCache.byteSize > SIZE_MASSIVE and "#5A1A00F2" or "#3A3A0AF2")
-		local warnActive = templateCache.byteSize > SIZE_LARGE and "True" or "False"
+		local warnText  = templateCache.byteSize > CFG.SIZE_MASSIVE and "⚠ Very large object — expect some lag" or "⚠ Large object"
+		local warnColor = op(templateCache.byteSize > CFG.SIZE_MASSIVE and "#5A1A00F2" or "#3A3A0AF2")
+		local warnActive = templateCache.byteSize > CFG.SIZE_LARGE and "True" or "False"
 		table.insert(lines, '<Panel id="sizeWarningPanel"')
 		table.insert(lines, '  active="' .. warnActive .. '"')
 		table.insert(lines, '  position="0 -230 -25"')
@@ -2874,12 +3199,12 @@
 		table.insert(lines, '  <Button id="dynLineUpToggle"'
 			.. ' onClick="btn_toggleModelLineUp"'
 			.. ' tooltip="Switch this model between line-up and radial token layout"'
-			.. ' ' .. btnStyle(LINEUP.style)
+			.. ' ' .. btnStyle(CFG.LINEUP.style)
 			.. ' width="' .. BW .. '" height="' .. BW .. '"'
 			.. ' fontSize="14"'
 			.. ' rectAlignment="UpperLeft"'
 			.. ' offsetXY="' .. col4() .. ' ' .. row(0) .. '">'
-			.. '<Text id="dynLineUpToggle_text" text="' .. xmlAttrText(LINEUP.oui[isLineUp]) .. '" color="' .. BTN_STYLE[LINEUP.style].textColor .. '" fontSize="14" width="' .. BW .. '" height="' .. BW .. '" alignment="MiddleCenter" />'
+			.. '<Text id="dynLineUpToggle_text" text="' .. xmlAttrText(CFG.LINEUP.oui[isLineUp]) .. '" color="' .. BTN_STYLE[CFG.LINEUP.style].textColor .. '" fontSize="14" width="' .. BW .. '" height="' .. BW .. '" alignment="MiddleCenter" />'
 			.. '</Button>')
 
 		-- Remove All Tokens (OUI): a wide bar ABOVE the modifier grid, from its left edge to Line up's right edge.
@@ -2888,18 +3213,18 @@
 		table.insert(lines, '  <Button id="dynRemoveAll" active="' .. (ARRANGE.on and "False" or "True") .. '"'   -- hidden while arranging
 			.. ' onClick="hud_removeTokens"'
 			.. ' tooltip="Remove ALL tokens from the selected model (click twice to confirm)"'
-			.. ' ' .. btnStyle(REMOVE_ALL_STYLE)
+			.. ' ' .. btnStyle(CFG.REMOVE_ALL_STYLE)
 			.. ' width="' .. ouiRemW .. '" height="36"'
 			.. ' rectAlignment="UpperLeft"'
 			.. ' offsetXY="' .. PAD .. ' 44">'   -- y +44: sits above the panel top (row 0 starts at -8), 16 gap
-			.. '<Text id="dynRemoveAll_text" text="' .. REMOVE_ALL_LABEL .. '" color="' .. BTN_STYLE[REMOVE_ALL_STYLE].textColor .. '" fontSize="18" width="' .. ouiRemW .. '" height="36" alignment="MiddleCenter" />'
+			.. '<Text id="dynRemoveAll_text" text="' .. CFG.REMOVE_ALL_LABEL .. '" color="' .. BTN_STYLE[CFG.REMOVE_ALL_STYLE].textColor .. '" fontSize="18" width="' .. ouiRemW .. '" height="36" alignment="MiddleCenter" />'
 			.. '</Button>')
 			
 	    -- Token slots — below modifier grid with extra gap
 	    local slotStartRow = 3
 	    local slotExtraGap = 8
 
-	    for i = 1, MAX_TOKENS do
+	    for i = 1, CFG.MAX_TOKENS do
 	        local yOffset = -(PAD + slotStartRow * STEP + slotExtraGap + (i - 1) * (BW + GAP))
 	        -- Name button
 	        table.insert(lines, '  <Button id="dynSlot_' .. i .. '"')
@@ -2936,6 +3261,11 @@
 	             .. table.concat(lines, "\n")
 	             .. '\n</Panel>'
 	    self.UI.setXml(xml)
+	end
+	-- The object's UI is always built from the object's own values (#58), whoever's click asked for it
+	do
+		local build = rebuildXML
+		rebuildXML = function() return VIEW.run("OUI", build) end
 	end
 
 -- ──────────────────────────────────────────────────────────────
@@ -3004,7 +3334,7 @@
 		table.insert(lines, '      childAlignment="UpperLeft"')
 		table.insert(lines, '      width="225" height="113">')
 
-	    for i = 1, HISTORY_SLOTS do
+	    for i = 1, CFG.HISTORY_SLOTS do
 			local entry    = tokenHistory[histIndex(i)]
 			local isActive = entry and (templateJSON == entry.json)
 			local style    = isActive and "histSelected" or (entry and "historySlot" or "ghost")
@@ -3049,7 +3379,7 @@
 		-- Rename bar (#103): over Add Token (x -112.5..112.5, y 145..189), hidden until a history slot is
 		-- right-clicked. The box is 30 tall: an InputField keeps ~13px padding, so its text needs the room.
 		table.insert(lines, '<Panel id="TokenApplier_hud_renamePanel" active="False" rectAlignment="LowerCenter" offsetXY="0 145" width="225" height="44" color="#00000000">')
-		table.insert(lines, '  ' .. roundedPanelBg(225, 44, op(SETTINGS_PANEL_COLOR), CUSTOM.panelRimColor()))
+		table.insert(lines, '  ' .. roundedPanelBg(225, 44, op(CFG.SETTINGS_PANEL_COLOR), CUSTOM.panelRimColor()))
 		table.insert(lines, '  <HorizontalLayout spacing="4" padding="6 6 7 7" childAlignment="MiddleCenter" childForceExpandWidth="false">')
 		-- [name 132][Save 45][✕ 28] + 2 gaps of 4 = 213 (225 − 2 × 6 padding)
 		table.insert(lines, '    <InputField id="TokenApplier_hud_renameInput" onEndEdit="' .. g .. '/btn_renameHistory" onValueChanged="' .. g .. '/btn_renameTyped" text=""'
@@ -3071,7 +3401,7 @@
 		table.insert(lines, '  width="225" height="113"')
 		table.insert(lines, '  color="#00000000">')
 		table.insert(lines, '  <GridLayout cellSize="54 54" spacing="3 5" startCorner="UpperLeft" startAxis="Horizontal" childAlignment="UpperLeft" width="225" height="113">')
-		for i = 1, HISTORY_SLOTS do
+		for i = 1, CFG.HISTORY_SLOTS do
 			local entry = tokenHistory[histIndex(i)]
 			local g = guid
 			table.insert(lines, '    <Button id="TokenApplier_hud_delBtn' .. i .. '"')
@@ -3104,7 +3434,7 @@
 		table.insert(lines, hudArrow("TokenApplier_hud_histPrev", "btn_historyPrev", "Newer tokens", "&lt;", -117.5, historyPage > 0))
 		table.insert(lines, hudArrow("TokenApplier_hud_histNext", "btn_historyNext", "Older tokens", "&gt;",  117.5, historyPage < hudPages - 1))
 		table.insert(lines, '<HorizontalLayout id="TokenApplier_hud_histDots" rectAlignment="LowerCenter" offsetXY="0 148" width="60" height="7" spacing="5" childAlignment="MiddleCenter" childForceExpandWidth="false" childForceExpandHeight="false" active="' .. (hudPages > 1 and "True" or "False") .. '">')
-		for p = 1, HISTORY_PAGES do
+		for p = 1, CFG.HISTORY_PAGES do
 			table.insert(lines, '  <Button id="TokenApplier_hud_histDot' .. p .. '" onClick="' .. g .. '/btn_historyPage_' .. p .. '" '
 				.. btnStyle((p - 1 == historyPage) and "historyDotOn" or "historyDotOff")
 				.. ' preferredWidth="7" preferredHeight="7" tooltip="Page ' .. p .. '" active="' .. (p <= hudPages and "True" or "False") .. '" />')
@@ -3177,7 +3507,7 @@
 	    -- Reading order: top row HUD, Opaque; bottom row Place, Drag
 	    table.insert(lines, hudRowBtn("TokenApplier_hud_off", "btn_toggleHUD", "Turn the HUD off (turn it back on from the Token Applier's settings)",
 	        "toggleOn", "HUD", 0, 1))   -- only ever drawn while the HUD is on
-	    table.insert(lines, hudRowBtn("TokenApplier_hud_opacityBtn", "btn_toggleOpacity", OPAQUE_TOOLTIP[uiOpaque],
+	    table.insert(lines, hudRowBtn("TokenApplier_hud_opacityBtn", "btn_toggleOpacity", CFG.OPAQUE_TOOLTIP[uiOpaque],
 	        uiOpaque and "toggleOn" or "toggleOff", "Opaque", 1, 1))
 	    table.insert(lines, hudRowBtn("TokenApplier_hud_placeBtn", "btn_toggleHudPlacement", "Place HUD: choose a fixed position for the HUD",
 	        hudPlacementMode and "toggleOn" or "settingsItem", hudPlacementMode and "Cancel" or "Place", 0, 0))
@@ -3203,9 +3533,9 @@
 	    table.insert(lines, '  <Text id="TokenApplier_hud_setTemplate_text" text="' .. xmlAttrText(hudTemplateLabel()) .. '" color="' .. BTN_STYLE.lookTemplate.textColor .. '" shadow="#000000AA" shadowDistance="1 -1" fontSize="14" resizeTextForBestFit="true" resizeTextMinSize="8" resizeTextMaxSize="14" width="160" height="30" alignment="MiddleCenter" /></Button>')   -- best fit: 2-line names shrink to fit the 30px height instead of losing line 2
 		
 		-- ── Size warning ──
-		local warnText  = templateCache.byteSize > SIZE_MASSIVE and "⚠ Very large" or "⚠ Large object"
-		local warnColor = templateCache.byteSize > SIZE_MASSIVE and "#5A1A00FF" or "#3A3A0AFF"
-		local warnActive = templateCache.byteSize > SIZE_LARGE and "True" or "False"
+		local warnText  = templateCache.byteSize > CFG.SIZE_MASSIVE and "⚠ Very large" or "⚠ Large object"
+		local warnColor = templateCache.byteSize > CFG.SIZE_MASSIVE and "#5A1A00FF" or "#3A3A0AFF"
+		local warnActive = templateCache.byteSize > CFG.SIZE_LARGE and "True" or "False"
 		-- Thin strip along the TOP edge inside Add Token (y 180..191: raised 3px so it sits on Add Token's top edge, which is at 189),
 		-- same width as Add Token (225). The page dots use Add Token's bottom edge.
 		-- It's a non-clickable Button rather than a Panel purely to get TTS's rounded corners
@@ -3234,9 +3564,9 @@
 	table.insert(lines, '  offsetXY="-192 29"')   -- level with the history grid (bottom 29); the 2×2 HUD block sits above
 	    table.insert(lines, '  width="120" height="115"') 	-- 4 pad + title 14 + 3 rows × 28 + 3 gaps × 3 + 4 pad
 		table.insert(lines, '  color="#00000000">')   -- see-through: the rounded background below does the colour
-		table.insert(lines, '  ' .. roundedPanelBg(120, 115, op(SETTINGS_PANEL_COLOR), CUSTOM.panelRimColor()))   -- 1.4.2 look test
+		table.insert(lines, '  ' .. roundedPanelBg(120, 115, op(CFG.SETTINGS_PANEL_COLOR), CUSTOM.panelRimColor()))   -- 1.4.2 look test
 	    table.insert(lines, '  <VerticalLayout spacing="3" padding="4 4 4 4" childAlignment="UpperCenter" childForceExpandHeight="false">')
-	    table.insert(lines, '    <Text text="Token History" color="' .. SETTINGS_TITLE_COLOR .. '" fontSize="10" fontStyle="Bold" alignment="MiddleCenter" preferredWidth="112" preferredHeight="14" />')
+	    table.insert(lines, '    <Text text="Token History" color="' .. CFG.SETTINGS_TITLE_COLOR .. '" fontSize="10" fontStyle="Bold" alignment="MiddleCenter" preferredWidth="112" preferredHeight="14" />')
 		-- Default scale adjust (first, under the title)
 		-- Stepper layout: label on the left (wraps to 2 lines), [–][+] side by side on the right
 		table.insert(lines, '    <HorizontalLayout spacing="2" childAlignment="MiddleCenter" preferredHeight="28">')
@@ -3252,26 +3582,26 @@
 		table.insert(lines, '    </HorizontalLayout>')
 	    -- Edit History: double height, filling the space Clear History uses. In edit mode it shrinks to one row
 	    -- ("←Stop Editing History") and Clear History appears under it: one button splits into two (setHistoryEditMode)
-	    local heStyle = historyEditMode and EDIT_ON_STYLE or EDIT_OFF_STYLE
+	    local heStyle = historyEditMode and CFG.EDIT_ON_STYLE or CFG.EDIT_OFF_STYLE
 	    table.insert(lines, '    <Button id="TokenApplier_hud_editHistoryBtn" onClick="' .. g .. '/btn_toggleHistoryEdit"')
 	    table.insert(lines, '      ' .. btnStyle(heStyle))
 	    table.insert(lines, '      preferredWidth="112" preferredHeight="' .. (historyEditMode and HIST_LOOK.editH.hudShort or HIST_LOOK.editH.hudTall) .. '"')
 	    table.insert(lines, '      tooltip="Delete History: click slots to remove them">')
-	    table.insert(lines, '      <Text id="TokenApplier_hud_editHistoryBtn_text" offsetXY="0 ' .. (historyEditMode and -1 or 0) .. '" text="' .. (historyEditMode and HUD_EDIT_ON_LABEL or HUD_EDIT_OFF_LABEL) .. '" color="' .. BTN_STYLE[heStyle].textColor .. '" fontSize="9" width="112" height="28" horizontalOverflow="Overflow" alignment="MiddleCenter" /></Button>')
+	    table.insert(lines, '      <Text id="TokenApplier_hud_editHistoryBtn_text" offsetXY="0 ' .. (historyEditMode and -1 or 0) .. '" text="' .. (historyEditMode and CFG.HUD_EDIT_ON_LABEL or CFG.HUD_EDIT_OFF_LABEL) .. '" color="' .. BTN_STYLE[heStyle].textColor .. '" fontSize="9" width="112" height="28" horizontalOverflow="Overflow" alignment="MiddleCenter" /></Button>')
 	    -- Clear History: last, only while Edit History is live; two-click confirm (see btn_clearHistory)
 	    table.insert(lines, '    <Button id="TokenApplier_hud_clearHistoryBtn" onClick="' .. g .. '/btn_clearHistory"')
-	    table.insert(lines, '      ' .. btnStyle(CLEAR_HISTORY_STYLE))
+	    table.insert(lines, '      ' .. btnStyle(CFG.CLEAR_HISTORY_STYLE))
 	    table.insert(lines, '      preferredWidth="112" preferredHeight="28"')
 	    table.insert(lines, '      active="' .. (historyEditMode and "True" or "False") .. '"')
 	    table.insert(lines, '      tooltip="Clear all token history and reset template (click twice to confirm)">')
-	    table.insert(lines, '      <Text id="TokenApplier_hud_clearHistoryBtn_text" text="' .. HUD_CLEAR_LABEL .. '" color="' .. BTN_STYLE[CLEAR_HISTORY_STYLE].textColor .. '" fontSize="9" width="112" height="28" horizontalOverflow="Overflow" alignment="MiddleCenter" /></Button>')
+	    table.insert(lines, '      <Text id="TokenApplier_hud_clearHistoryBtn_text" text="' .. CFG.HUD_CLEAR_LABEL .. '" color="' .. BTN_STYLE[CFG.CLEAR_HISTORY_STYLE].textColor .. '" fontSize="9" width="112" height="28" horizontalOverflow="Overflow" alignment="MiddleCenter" /></Button>')
 	    -- Row 3: Move History (#104). Steps aside for Clear All History in delete mode (setHistoryEditMode).
 	    -- Built as "pressed" when Move mode is on (a rebuild keeps the mode).
 	    local mvStyle = MOVE.on and "pressed" or "settingsItem"
 	    table.insert(lines, '    <Button id="TokenApplier_hud_moveHistoryBtn" onClick="' .. g .. '/btn_toggleHistoryMove" ' .. btnStyle(mvStyle)
 	        .. ' preferredWidth="112" preferredHeight="' .. HIST_LOOK.editH.hudShort .. '" active="' .. (historyEditMode and "False" or "True") .. '"'
 	        .. ' tooltip="Move History: click a slot, then another, to swap them">')
-	    table.insert(lines, '      <Text id="TokenApplier_hud_moveHistoryBtn_text" offsetXY="0 ' .. (MOVE.on and -1 or 0) .. '" text="' .. MOVE_LABEL[MOVE.on] .. '" color="' .. BTN_STYLE[mvStyle].textColor .. '" fontSize="9" width="112" height="28" horizontalOverflow="Overflow" alignment="MiddleCenter" /></Button>')
+	    table.insert(lines, '      <Text id="TokenApplier_hud_moveHistoryBtn_text" offsetXY="0 ' .. (MOVE.on and -1 or 0) .. '" text="' .. CFG.MOVE_LABEL[MOVE.on] .. '" color="' .. BTN_STYLE[mvStyle].textColor .. '" fontSize="9" width="112" height="28" horizontalOverflow="Overflow" alignment="MiddleCenter" /></Button>')
 	    table.insert(lines, '  </VerticalLayout>')
 	    table.insert(lines, '</Panel><!--TokenApplier_hud_settingsPanel-->') -- end TokenApplier_hud_settingsPanel
 
@@ -3338,10 +3668,10 @@
 	    table.insert(lines, '<Panel id="TokenApplier_hud_customisePanel"')
 	    table.insert(lines, '  active="' .. ((settingsOpen and CUSTOM.open) and "True" or "False") .. '"')
 	    table.insert(lines, '  rectAlignment="LowerCenter" offsetXY="-192 2" width="120" height="' .. CUSTOM.hudPanelH .. '" color="#00000000">')
-	    table.insert(lines, '  ' .. roundedPanelBg(120, CUSTOM.hudPanelH, op(SETTINGS_PANEL_COLOR), CUSTOM.panelRimColor()))
+	    table.insert(lines, '  ' .. roundedPanelBg(120, CUSTOM.hudPanelH, op(CFG.SETTINGS_PANEL_COLOR), CUSTOM.panelRimColor()))
 	    table.insert(lines, '  <VerticalLayout spacing="4" padding="2 2 6 4" childAlignment="UpperCenter" childForceExpandHeight="false">')
 	    local function title(text)
-	        return '    <Text text="' .. text .. '" color="' .. SETTINGS_TITLE_COLOR .. '" fontSize="10" fontStyle="Bold" alignment="MiddleCenter" preferredWidth="116" preferredHeight="16" />'
+	        return '    <Text text="' .. text .. '" color="' .. CFG.SETTINGS_TITLE_COLOR .. '" fontSize="10" fontStyle="Bold" alignment="MiddleCenter" preferredWidth="116" preferredHeight="16" />'
 	    end
 	    local function cBtn(id, fn, label, tip, w)
 	        return '      <Button' .. id .. ' onClick="' .. g .. '/' .. fn .. '" ' .. btnStyle("settingsItem") .. ' fontSize="9" tooltip="' .. tip .. '" preferredWidth="' .. w .. '" preferredHeight="22">'
@@ -3438,7 +3768,7 @@
 		local gridLeft = 128 + HUD_DYN.pad
 		-- Title (#117) so the switch says what it is without reading the tooltip
 		table.insert(lines, '<Text id="TokenApplier_hud_dynLayoutTitle" text="Token button layout" active="' .. barShow .. '" raycastTarget="false"'
-			.. ' color="' .. SETTINGS_TITLE_COLOR .. '" outline="#000000CC" outlineSize="1 -1" fontSize="10" fontStyle="Bold" alignment="MiddleCenter"'
+			.. ' color="' .. CFG.SETTINGS_TITLE_COLOR .. '" outline="#000000CC" outlineSize="1 -1" fontSize="10" fontStyle="Bold" alignment="MiddleCenter"'
 			.. ' width="' .. HUD_DYN.gridW .. '" height="16" rectAlignment="LowerCenter" offsetXY="' .. (gridLeft + HUD_DYN.gridW / 2) .. ' 225" />')
 		table.insert(lines, '<Button id="TokenApplier_hud_dynLayoutBtn" onClick="' .. g .. '/btn_cycleDynLayout" ' .. btnStyle("settingsItem")
 			.. ' active="' .. barShow .. '" width="' .. layW .. '" height="20" fontSize="9"'
@@ -3514,12 +3844,12 @@
 		table.insert(lines, '  <Button id="TokenApplier_hud_dynLineUpToggle" '
 			.. 'onClick="' .. g .. '/btn_toggleModelLineUp" '
 			.. 'tooltip="Toggle line-up mode" '
-			.. btnStyle(LINEUP.style) .. CUSTOM.rim() .. ' '
+			.. btnStyle(CFG.LINEUP.style) .. CUSTOM.rim() .. ' '
 			.. 'width="' .. HUD_DYN.gridW .. '" height="' .. LINEUP_H .. '" '
 			.. 'fontSize="12" '
 			.. 'rectAlignment="UpperLeft" '
 			.. 'offsetXY="' .. hcol(0) .. ' ' .. -(HDYN_H - 2 - LINEUP_H) .. '">'
-			.. '<Text id="TokenApplier_hud_dynLineUpToggle_text" text="' .. LINEUP.hud[isLineUp] .. '" color="' .. BTN_STYLE[LINEUP.style].textColor .. '" fontSize="12" width="' .. HUD_DYN.gridW .. '" height="' .. LINEUP_H .. '" alignment="MiddleCenter" />'
+			.. '<Text id="TokenApplier_hud_dynLineUpToggle_text" text="' .. CFG.LINEUP.hud[isLineUp] .. '" color="' .. BTN_STYLE[CFG.LINEUP.style].textColor .. '" fontSize="12" width="' .. HUD_DYN.gridW .. '" height="' .. LINEUP_H .. '" alignment="MiddleCenter" />'
 			.. '</Button>')
 
 		-- Remove All Tokens: a short, wide bar right under the token names (what it removes). Its y is
@@ -3528,11 +3858,11 @@
 		table.insert(lines, '  <Button id="TokenApplier_hud_dynRemoveAll" active="' .. (ARRANGE.on and "False" or "True") .. '" '   -- hidden while arranging
 			.. 'onClick="' .. g .. '/hud_removeTokens" '
 			.. 'tooltip="Remove ALL tokens from the selected model (click twice to confirm)" '
-			.. btnStyle(REMOVE_ALL_STYLE) .. ' '
+			.. btnStyle(CFG.REMOVE_ALL_STYLE) .. ' '
 			.. 'width="' .. HUD_DYN.listW .. '" height="' .. HUD_DYN.remH .. '" '
 			.. 'rectAlignment="UpperLeft" '
 			.. 'offsetXY="' .. HUD_DYN.slotX .. ' ' .. HUD_DYN.removeAllY(1) .. '">'
-			.. '<Text id="TokenApplier_hud_dynRemoveAll_text" text="' .. REMOVE_ALL_LABEL .. '" color="' .. BTN_STYLE[REMOVE_ALL_STYLE].textColor .. '" '
+			.. '<Text id="TokenApplier_hud_dynRemoveAll_text" text="' .. CFG.REMOVE_ALL_LABEL .. '" color="' .. BTN_STYLE[CFG.REMOVE_ALL_STYLE].textColor .. '" '
 			.. 'fontSize="10" '
 			.. 'width="' .. HUD_DYN.listW .. '" height="' .. HUD_DYN.remH .. '" alignment="MiddleCenter" />'
 			.. '</Button>')
@@ -3541,7 +3871,7 @@
 		local slotX = HUD_DYN.slotX
 		
 
-		for i = 1, MAX_TOKENS do
+		for i = 1, CFG.MAX_TOKENS do
 			local yOffset = -(HPAD + (i - 1) * (HSH + HSGAP))
 			-- Name button
 			table.insert(lines, '  <Button id="TokenApplier_hud_dynSlot_' .. i .. '"')
@@ -3597,7 +3927,7 @@
 		table.insert(lines, '  color="#000000F2">')
 
 		-- Every spot is built; the one the HUD is at starts hidden (#108: btn_selectHudPosition swaps them)
-		for _, pos in ipairs(HUD_POSITIONS) do
+		for _, pos in ipairs(CFG.HUD_POSITIONS) do
 			do
 				table.insert(lines, '  <Button id="TokenApplier_hud_pos_' .. pos.id .. '" active="' .. ((pos.hudXY ~= hudRootOffsetXY) and "True" or "False") .. '"')
 				table.insert(lines, '    onClick="' .. g .. '/hud_pos_' .. pos.id .. '"')
@@ -3641,9 +3971,18 @@
 	-- the top-level pieces (root, restore button, placement overlay) visible to that colour only.
 	-- Hiding a parent hides everything inside it, so only the top-level pieces need visibility.
 	HUD.TOP_IDS = { "TokenApplier_hud_root", "TokenApplier_hud_restore", "TokenApplier_hud_placementOverlay" }
+	-- Built from that player's own values (#58 stage 2: VIEW.run swaps them in for the build).
 	function HUD.buildCopy(guid, colour)
-		local xml = buildHUDXml(guid)
+		local xml = VIEW.run(colour, buildHUDXml, guid)
 		xml = xml:gsub('id="(TokenApplier_hud_[^"]*)"', function(id) return 'id="' .. HUD.copyId(id, colour) .. '"' end)
+		-- Every clickable element needs an id ending in "__<colour>": that's how a click tells which
+		-- player's copy it came from (VIEW.viewerOf). Ones built without an id get a numbered one.
+		local n = 0
+		xml = xml:gsub("<(%a+)(%s[^>]*)>", function(tag, attrs)
+			if attrs:find('%sid="') or not attrs:find('%son%u%a*="') then return nil end
+			n = n + 1
+			return "<" .. tag .. ' id="' .. HUD.copyId("TokenApplier_hud_click" .. n, colour) .. '"' .. attrs .. ">"
+		end)
 		for _, id in ipairs(HUD.TOP_IDS) do
 			local tag = 'id="' .. HUD.copyId(id, colour) .. '"'
 			xml = xml:gsub(tag, tag .. ' visibility="' .. colour .. '"', 1)
@@ -3750,10 +4089,13 @@
 				-- One copy per seated colour (#58). HUD.copies is updated with the write, so HUD.*
 				-- calls from here on reach exactly the copies that exist.
 				local colours = hudOff and {} or HUD.coloursWanted()
-				local copies  = {}
-				for _, c in ipairs(colours) do table.insert(copies, HUD.buildCopy(guid, c)) end
+				local copies, owners = {}, {}
+				for _, c in ipairs(colours) do
+					table.insert(copies, HUD.buildCopy(guid, c))
+					owners[c] = VIEW.keyOf(c)   -- whose settings this copy was built with
+				end
 				local ours   = guardAgainstOtherDefaults(table.concat(copies, "\n"))
-				HUD.copies = colours
+				HUD.copies, HUD.owners = colours, owners
 				local xml    = table.concat(elementsToXml(others, {}), "\n") .. "\n" .. ours
 				if HUD_DEBUG then print("[HUD 1.4 test] kept " .. #others .. " other top-level UI element(s)") end
 				if HUD_DEBUG and not debugReportDone then
@@ -3766,11 +4108,13 @@
 				end
 				UI.setXml(xml)
 				if hudOff then return end
-				if not hudVisible then
-					HUD.hide("TokenApplier_hud_root")
-					HUD.hide("TokenApplier_hud_sizeWarning")
-					HUD.show("TokenApplier_hud_restore")
-				end
+				VIEW.each(function()   -- each player's own copy: minimised or not
+					if not hudVisible then
+						HUD.hide("TokenApplier_hud_root")
+						HUD.hide("TokenApplier_hud_sizeWarning")
+						HUD.show("TokenApplier_hud_restore")
+					end
+				end)
 				-- The fresh HUD starts with the dynamic panel closed; clear the flags so the
 				-- selection loop re-opens it on its next tick if a model with tokens is selected
 				dynPanelVisible  = false
@@ -3800,9 +4144,17 @@
 
 	-- Someone sat down, stood up or changed seat (#58): rebuild so each seat has its own copy.
 	-- Called from the seat events and also by the watch below, in case an event is missed (#114).
+	-- Also rebuilds when a seat has a different player in it than its copy was built for (#58 stage 2:
+	-- two players swapping seats keeps the same colours, but each copy must show its new owner's settings).
 	function HUD.checkSeats()
 		if hudOff or applierDestroyed then return false end
-		if HUD.sameColours(HUD.coloursWanted(), HUD.copies) then return false end
+		local same = HUD.sameColours(HUD.coloursWanted(), HUD.copies)
+		if same then
+			for _, c in ipairs(HUD.copies) do
+				if HUD.owners[c] ~= VIEW.keyOf(c) then same = false break end
+			end
+		end
+		if same then return false end
 		rebuildHUD()
 		return true
 	end
@@ -3840,21 +4192,23 @@
 	-- The HUD label lives on a <Text> child: setting "text" on the Button itself made TTS
 	-- redraw it in its default black.
 	refreshTemplateButton = function()
-	    self.UI.setAttribute("setTemplateBtn_text", "text", templateCache.label)
+	    OUI.setAttribute("setTemplateBtn_text", "text", templateCache.label)
 	    HUD.setAttribute("TokenApplier_hud_setTemplate_text", "text", hudTemplateLabel())
 	end
+	refreshTemplateButton = VIEW.everyone(refreshTemplateButton)   -- one template for the table
 
 	-- refresh Preview indicator
 	refreshPreviewIndicator = function()
 		local previewImage  = templateCache.imageURL
 		local previewText   = templateCache.name
 		local previewActive = templateJSON ~= nil and "True" or "False"
-		self.UI.setAttribute("previewPanel",     "active",  previewActive)
-		self.UI.setAttribute("previewImg",       "image",   previewImage)
-		self.UI.setAttribute("previewImg",       "active",  previewImage ~= "" and "True" or "False")
-		self.UI.setAttribute("previewTextPanel", "active",  previewImage == "" and previewActive or "False")
-		self.UI.setAttribute("previewText",      "text",    previewText)
+		OUI.setAttribute("previewPanel",     "active",  previewActive)
+		OUI.setAttribute("previewImg",       "image",   previewImage)
+		OUI.setAttribute("previewImg",       "active",  previewImage ~= "" and "True" or "False")
+		OUI.setAttribute("previewTextPanel", "active",  previewImage == "" and previewActive or "False")
+		OUI.setAttribute("previewText",      "text",    previewText)
 	end
+	refreshPreviewIndicator = VIEW.everyone(refreshPreviewIndicator)
 
 -- ──────────────────────────────────────────────────────────────
 --  REMOVE HANDLERS  (unchanged)
@@ -3921,7 +4275,7 @@
 		local destName = destObj and destObj.getName() or "Unknown"
 		local existingMap = buildTargetMap()
 		local existing    = existingMap[destGUID] or {}
-		local available   = MAX_TOKENS - #existing
+		local available   = CFG.MAX_TOKENS - #existing
 		local total     = #tokenGUIDs
 		local transferred = 0
 
@@ -3990,7 +4344,6 @@
 --  SELECTION POLLING LOOP
 -- ──────────────────────────────────────────────────────────────
 
-	local dynHideDelay = false
 
 	function startSelectionLoop()
 		if selectionLoopRunning then return end
@@ -4132,7 +4485,7 @@
 	        previewGUID = nil
 	    end
 	    local pos = self.getPosition()
-	    pos.y = pos.y + PREVIEW_HEIGHT
+	    pos.y = pos.y + CFG.PREVIEW_HEIGHT
 	    pos.z = pos.z + 1.5
 	    if type(data.Transform) ~= "table" then data.Transform = {} end
 	    data.Transform.posX = pos.x
@@ -4219,7 +4572,7 @@
 	    Wait.time(function() collisionCooldown = false end, 2.0)
 
 	    local tcPos = self.getPosition()
-	    local ejectPos = { x = tcPos.x + DROP_EJECT_OFFSET, y = tcPos.y + 1.0, z = tcPos.z }
+	    local ejectPos = { x = tcPos.x + CFG.DROP_EJECT_OFFSET, y = tcPos.y + 1.0, z = tcPos.z }
 	    Wait.time(function()
 	        local o = getObjectFromGUID(guid)
 	        if o then o.setPositionSmooth(ejectPos, false, true) end
@@ -4232,18 +4585,19 @@
 -- ──────────────────────────────────────────────────────────────
 
 	-- "Are you sure?" for Clear History — same pattern as Remove All Tokens.
-	-- Holds the colour of the player who armed it, until confirmed or REMOVE_CONFIRM_TIME runs out.
+	-- Holds the colour of the player who armed it, until confirmed or CFG.REMOVE_CONFIRM_TIME runs out.
 	local clearConfirm = nil   -- { color = playerColor } while waiting for the second click
 
 	-- Switches both Clear History buttons (OUI + HUD) between normal and armed "Sure?" look
 	local function setClearHistoryLook(text, hudText, styleName)
-		setButtonLook(self.UI, "clearHistoryBtn", text, styleName)
+		setButtonLook(OUI, "clearHistoryBtn", text, styleName)
 		setHudButtonLook("TokenApplier_hud_clearHistoryBtn", hudText, styleName)
 	end
+	setClearHistoryLook = VIEW.everyone(setClearHistoryLook)   -- shared history: everyone sees "Sure?"
 
 	local function resetClearConfirm()
 		clearConfirm = nil
-		setClearHistoryLook(CLEAR_HISTORY_LABEL, HUD_CLEAR_LABEL, CLEAR_HISTORY_STYLE)
+		setClearHistoryLook(CFG.CLEAR_HISTORY_LABEL, CFG.HUD_CLEAR_LABEL, CFG.CLEAR_HISTORY_STYLE)
 	end
 
 	function btn_clearHistory(player, _)
@@ -4252,16 +4606,17 @@
 	    if not (clearConfirm and clearConfirm.color == playerColor) then
 	        local thisConfirm = { color = playerColor }
 	        clearConfirm = thisConfirm
-	        setClearHistoryLook("Sure? Click again to clear ALL history", "Sure? Click again", CLEAR_ARMED_STYLE)
+	        setClearHistoryLook("Sure? Click again to clear ALL history", "Sure? Click again", CFG.CLEAR_ARMED_STYLE)
 	        Wait.time(function()
 	            if clearConfirm == thisConfirm then resetClearConfirm() end   -- expired
-	        end, REMOVE_CONFIRM_TIME)
+	        end, CFG.REMOVE_CONFIRM_TIME)
 	        return
 	    end
 	    -- Second click: confirmed
 	    resetClearConfirm()
 	    tokenHistory  = {}
 	    historyPage   = 0
+	    VIEW.setAll("page", 0)
 	    templateJSON  = nil
 	    templateScale = nil
 	    refreshTemplateCache()
@@ -4274,7 +4629,7 @@
 	    refreshTemplateButton()
 	    refreshHistorySlots()
 		refreshPreviewIndicator()
-		setHistoryEditMode(false)   -- nothing left to edit
+		VIEW.each(setHistoryEditMode, false)   -- nothing left to edit, for anyone
 	    printToAll("Token history cleared.", { 1, 0.8, 0.3 })
 	end
 
@@ -4285,11 +4640,11 @@
 	function onLoad()
 	    myGUID = self.getGUID()
 	    loadState()
-	    CUSTOM.applySelectColor()      -- saved selection colour (also runs applyOpacity)
-	    applyOpacity()                 -- before the UIs are built, so they're drawn in the saved mode
+	    CUSTOM.applySelectColor()      -- saved selection colour + Opaque, before the UIs are built
 	    historyPage = pageOfActive()   -- open on the page holding the selected template, so it's on screen
 	    checkImageFormats()   -- test any history images not checked yet (e.g. from older saves)
 		hudPlacementMode = false
+		VIEW.init()   -- #58: these values become the object's, and every player's starting point
 			--print("[Debug] hudVisible on load: " .. tostring(hudVisible))
 			--print("[Debug] hudPlacementMode on load: " .. tostring(hudPlacementMode))
 		--hudRootOffsetXY = "0 2" -- TO PREVENT THE HUD FROM RUNNING AWAY - DELETE ONCE ALL THE POSITIONS HAVE BEEN LOCKED IN.
@@ -4414,7 +4769,7 @@
 	    playerColor = (type(player) == "userdata" and player.color) or playerColor
 	    local sel = Player[playerColor].getSelectedObjects()
 	    if #sel == 0 then printToColor("Select a model first.", playerColor, { 1, 1, 1 }) return end
-	    applyHeightToTokens(sel[1].getGUID(), HEIGHT_STEP, playerColor)
+	    applyHeightToTokens(sel[1].getGUID(), CFG.HEIGHT_STEP, playerColor)
 	end
 
 	function btn_heightDown(player, playerColor)
@@ -4422,7 +4777,7 @@
 	    playerColor = (type(player) == "userdata" and player.color) or playerColor
 	    local sel = Player[playerColor].getSelectedObjects()
 	    if #sel == 0 then printToColor("Select a model first.", playerColor, { 1, 1, 1 }) return end
-	    applyHeightToTokens(sel[1].getGUID(), -HEIGHT_STEP, playerColor)
+	    applyHeightToTokens(sel[1].getGUID(), -CFG.HEIGHT_STEP, playerColor)
 	end
 
 -- ──────────────────────────────────────────────────────────────
@@ -4460,7 +4815,7 @@
 	    playerColor = (type(player) == "userdata" and player.color) or playerColor
 	    local sel = Player[playerColor].getSelectedObjects()
 	    if #sel == 0 then printToColor("Select a model first.", playerColor, { 1, 1, 1 }) return end
-	    applyScaleToTokens(sel[1].getGUID(), SCALE_STEP, playerColor)
+	    applyScaleToTokens(sel[1].getGUID(), CFG.SCALE_STEP, playerColor)
 	end
 
 	function btn_scaleDown(player, playerColor)
@@ -4468,7 +4823,7 @@
 	    playerColor = (type(player) == "userdata" and player.color) or playerColor
 	    local sel = Player[playerColor].getSelectedObjects()
 	    if #sel == 0 then printToColor("Select a model first.", playerColor, { 1, 1, 1 }) return end
-	    applyScaleToTokens(sel[1].getGUID(), -SCALE_STEP, playerColor)
+	    applyScaleToTokens(sel[1].getGUID(), -CFG.SCALE_STEP, playerColor)
 	end
 
 -- ──────────────────────────────────────────────────────────────
@@ -4552,7 +4907,7 @@
 	    playerColor = (type(player) == "userdata" and player.color) or playerColor
 	    local sel = Player[playerColor].getSelectedObjects()
 	    if #sel == 0 then printToColor("Select a model first.", playerColor, { 1, 1, 1 }) return end
-	    applyRadiusToModel(sel[1].getGUID(), RADIUS_STEP, playerColor)
+	    applyRadiusToModel(sel[1].getGUID(), CFG.RADIUS_STEP, playerColor)
 	end
 
 	function btn_radiusDown(player, playerColor)
@@ -4560,7 +4915,7 @@
 	    playerColor = (type(player) == "userdata" and player.color) or playerColor
 	    local sel = Player[playerColor].getSelectedObjects()
 	    if #sel == 0 then printToColor("Select a model first.", playerColor, { 1, 1, 1 }) return end
-	    applyRadiusToModel(sel[1].getGUID(), -RADIUS_STEP, playerColor)
+	    applyRadiusToModel(sel[1].getGUID(), -CFG.RADIUS_STEP, playerColor)
 	end
 
 	function btn_lineForward(player, playerColor)
@@ -4569,7 +4924,7 @@
 		local sel = Player[playerColor].getSelectedObjects()
 		if #sel == 0 then printToColor("Select a model first.", playerColor, { 1, 1, 1 }) return end
 		local targetGUID = sel[1].getGUID()
-		modelLineOffset[targetGUID] = (modelLineOffset[targetGUID] or 0) + RADIUS_STEP
+		modelLineOffset[targetGUID] = (modelLineOffset[targetGUID] or 0) + CFG.RADIUS_STEP
 		saveState()
 	end
 
@@ -4579,7 +4934,7 @@
 		local sel = Player[playerColor].getSelectedObjects()
 		if #sel == 0 then printToColor("Select a model first.", playerColor, { 1, 1, 1 }) return end
 		local targetGUID = sel[1].getGUID()
-		modelLineOffset[targetGUID] = (modelLineOffset[targetGUID] or 0) - RADIUS_STEP
+		modelLineOffset[targetGUID] = (modelLineOffset[targetGUID] or 0) - CFG.RADIUS_STEP
 		saveState()
 	end
 
@@ -4658,10 +5013,10 @@
 	        printToColor("Cannot attach a token to the template preview.", playerColor, { 1, 0.3, 0.3 }) return
 	    end
 	    local existing = findTokensForTarget(targetGUID)
-	    if #existing >= MAX_TOKENS then
-	        printToColor("Maximum tokens (" .. MAX_TOKENS .. ") already attached.", playerColor, { 1, 0.5, 0 }) return
+	    if #existing >= CFG.MAX_TOKENS then
+	        printToColor("Maximum tokens (" .. CFG.MAX_TOKENS .. ") already attached.", playerColor, { 1, 0.5, 0 }) return
 	    end
-	    local offset = FLOAT_HEIGHT_LOW
+	    local offset = CFG.FLOAT_HEIGHT_LOW
 	    local scale
 	    if templateScale then
 	        local sx = math.max(0.1, templateScale.x + defaultScaleOffset)
@@ -4709,7 +5064,7 @@
 	            if guid ~= self.getGUID()
 	                and not hoverEntries[guid]
 	                and guid ~= previewGUID
-	                and dist(obj.getPosition(), pos) <= HEAL_RADIUS then
+	                and dist(obj.getPosition(), pos) <= CFG.HEAL_RADIUS then
 	                return obj
 	            end
 	        end
@@ -4749,7 +5104,7 @@
 	                        end
 	                    else
 	                        local elapsed = now - entry.missingTime
-	                        if elapsed <= GRACE_PERIOD then
+	                        if elapsed <= CFG.GRACE_PERIOD then
 	                            if entry.lastKnownPos then
 	                                local nearby = findNearbyObject(entry.lastKnownPos)
 	                                if nearby then
@@ -4823,10 +5178,10 @@
 				saveState()
 				invalidateTargetMap()
 			end
-	        Wait.time(tick, FOLLOW_INTERVAL)
+	        Wait.time(tick, CFG.FOLLOW_INTERVAL)
 	    end
 
-	    Wait.time(tick, FOLLOW_INTERVAL)
+	    Wait.time(tick, CFG.FOLLOW_INTERVAL)
 	end
 
 -- ──────────────────────────────────────────────────────────────
@@ -4893,7 +5248,7 @@
 		local targetMap = buildTargetMap()
 		local adopted, noModel, owned, full = 0, 0, 0, 0
 
-		for _, token in ipairs(getObjectsWithTag(TOKEN_TAG)) do
+		for _, token in ipairs(getObjectsWithTag(CFG.TOKEN_TAG)) do
 			local tGUID = token.getGUID()
 			-- Skip tokens we already manage, and our own preview
 			if not hoverEntries[tGUID] and tGUID ~= previewGUID then
@@ -4905,12 +5260,12 @@
 						owned = owned + 1        -- another Applier on the table still runs this token
 					elseif not getObjectFromGUID(data.targetGUID) then
 						noModel = noModel + 1    -- its model isn't on the table; leave it alone
-					elseif count >= MAX_TOKENS then
+					elseif count >= CFG.MAX_TOKENS then
 						full = full + 1
 					else
 						hoverEntries[tGUID] = {
 							targetGUID = data.targetGUID,
-							offset     = data.offset or FLOAT_HEIGHT_LOW,
+							offset     = data.offset or CFG.FLOAT_HEIGHT_LOW,
 							scale      = data.scale,
 							flipped    = data.flipped or false,
 							rotated    = data.rotated or false,
@@ -4937,7 +5292,7 @@
 		printToAll("Find Tokens: adopted " .. adopted .. " token(s).", { 0.3, 0.8, 1 })
 		if owned   > 0 then printToAll("  " .. owned   .. " skipped — still run by another Token Applier (delete it first).", { 1, 0.7, 0.3 }) end
 		if noModel > 0 then printToAll("  " .. noModel .. " skipped — their model isn't on the table.", { 1, 0.7, 0.3 }) end
-		if full    > 0 then printToAll("  " .. full    .. " skipped — model already has " .. MAX_TOKENS .. " tokens.", { 1, 0.7, 0.3 }) end
+		if full    > 0 then printToAll("  " .. full    .. " skipped — model already has " .. CFG.MAX_TOKENS .. " tokens.", { 1, 0.7, 0.3 }) end
 	end
 
 -- ──────────────────────────────────────────────────────────────
@@ -4972,10 +5327,10 @@
 	        if token and entry then
 	            token.setLock(false)
 	            pcall(function()
-	                token.setScale({ PICKUP_SCALE_SHRINK, PICKUP_SCALE_SHRINK, PICKUP_SCALE_SHRINK })
+	                token.setScale({ CFG.PICKUP_SCALE_SHRINK, CFG.PICKUP_SCALE_SHRINK, CFG.PICKUP_SCALE_SHRINK })
 	                token.setPosition({
 	                    token.getPosition().x,
-	                    token.getPosition().y + PICKUP_HEIGHT_BOOST,
+	                    token.getPosition().y + CFG.PICKUP_HEIGHT_BOOST,
 	                    token.getPosition().z,
 	                })
 	            end)
@@ -5065,4 +5420,21 @@
 			print("  Template size: (no template set)")
 		end
 	    print("──────────────────────────")
+	end
+-- ──────────────────────────────────────────────────────────────
+--  CLICKS RUN FOR THE VIEWER WHO CLICKED  (#58 stage 2)
+--  Every button handler (btn_* and hud_*) is wrapped once, here at the end, when they all exist:
+--  a click runs with the clicker's own values swapped in (VIEW.dispatch), so a new handler needs
+--  nothing extra to be per player. Names are collected first, then replaced (safer than changing
+--  the table while going through it).
+-- ──────────────────────────────────────────────────────────────
+	do
+		local names = {}
+		for name, fn in pairs(_G) do
+			if type(name) == "string" and type(fn) == "function"
+				and (name:sub(1, 4) == "btn_" or name:sub(1, 4) == "hud_") then
+				table.insert(names, name)
+			end
+		end
+		for _, name in ipairs(names) do _G[name] = VIEW.dispatch(_G[name]) end
 	end
