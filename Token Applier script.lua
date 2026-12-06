@@ -1,5 +1,5 @@
 -- ==============================================================
---  Token Applier – v1.6.3
+--  Token Applier – v1.6.4
 --  One controller handles any token type via full JSON template
 -- ==============================================================
 
@@ -420,6 +420,8 @@
 		eachDepth = 0,       -- > 0 while VIEW.each is going round the viewers
 		look      = nil,     -- selection colour + Opaque that BTN_STYLE was last coloured for
 		saved     = nil,     -- players' saved settings, from loadState until VIEW.init takes them
+		ownHud    = {},      -- [player key] = true: Shared HUD OFF, this player has a HUD of their own (saved)
+		told      = {},      -- [player key] = true: already got the one-time chat note about it (saved)
 		FIELDS    = {},      -- { name, get, set } per per-viewer value (filled in after ARRANGE)
 	}
 
@@ -434,7 +436,9 @@
 
 	-- HUD.copies: the colours that have a copy in the screen UI right now (set by rebuildHUD)
 	-- HUD.owners: [colour] = the VIEW key (player) that colour's copy was built for
-	local HUD = { copies = {}, owners = {}, none = {} }
+	-- HUD.groups: [key] = the colours whose copies show that key's settings. Everyone on the Shared HUD
+	-- is one group, so a click by one of them updates all of their copies (like the HUD before 1.6).
+	local HUD = { copies = {}, owners = {}, groups = {}, none = {} }
 
 	function HUD.copyId(id, colour)
 		return id .. "__" .. colour
@@ -449,7 +453,10 @@
 	function HUD.targets()
 		local cur = VIEW.current
 		if cur == nil then return HUD.copies end
-		if cur ~= "OUI" and HUD.has(cur) then return { cur } end
+		if cur ~= "OUI" and HUD.has(cur) then
+			local k = HUD.owners[cur]
+			return (k and HUD.groups[k]) or { cur }   -- the viewer's copy, or every copy on the Shared HUD
+		end
 		return HUD.none
 	end
 
@@ -776,12 +783,27 @@
 
 	-- The key a viewer's values are kept under: players by Steam ID, so their settings follow them
 	-- to another seat and come back next session
-	function VIEW.keyOf(v)
-		if v == "OUI" then return "OUI" end
+	-- The player in a seat: "steam_<Steam ID>" (or "seat_<colour>" with no Steam ID)
+	function VIEW.baseKey(v)
 		local p = Player[v]
 		local id = p and p.seated and p.steam_id
 		if type(id) == "string" and id ~= "" then return "steam_" .. id end
 		return "seat_" .. tostring(v)
+	end
+
+	-- Whose values a viewer uses: "OUI", the player's own key (Shared HUD OFF), or "shared" (the default:
+	-- one HUD for everyone who shares, v1.6.4)
+	function VIEW.keyOf(v)
+		if v == "OUI" then return "OUI" end
+		local base = VIEW.baseKey(v)
+		if VIEW.ownHud[base] then return base end
+		return "shared"
+	end
+
+	-- Same viewer? Two colours on the Shared HUD count as the same one
+	function VIEW.same(a, b)
+		if a == b then return true end
+		return a ~= nil and b ~= nil and HUD.owners[a] ~= nil and HUD.owners[a] == HUD.owners[b]
 	end
 
 	-- A copy of a viewer's values (the Custom layout inside is copied too, not shared)
@@ -837,9 +859,13 @@
 	end
 
 	-- Everyone who can see a UI right now: the object, then each HUD copy
+	-- (one colour per group: the Shared HUD's copies are updated together, see HUD.targets)
 	function VIEW.viewers()
-		local out = { "OUI" }
-		for _, c in ipairs(HUD.copies) do table.insert(out, c) end
+		local out, seen = { "OUI" }, {}
+		for _, c in ipairs(HUD.copies) do
+			local k = HUD.owners[c] or c
+			if not seen[k] then seen[k] = true ; table.insert(out, c) end
+		end
 		return out
 	end
 
@@ -959,7 +985,7 @@
 		seed.dynPanelVisible, seed.lastSelectedGUID, seed.selectedTokenGUID, seed.dynHideDelay, seed.dynSlots = false, nil, nil, false, {}
 		VIEW.seed = seed
 		for key, p in pairs(VIEW.saved or {}) do
-			if type(key) == "string" and key:sub(1, 6) == "steam_" then VIEW.states[key] = VIEW.fromSaved(p) end
+			if type(key) == "string" and (key:sub(1, 6) == "steam_" or key == "shared") then VIEW.states[key] = VIEW.fromSaved(p) end
 		end
 		VIEW.saved = nil
 	end
@@ -970,7 +996,7 @@
 		VIEW.store(VIEW.loaded)
 		local out = {}
 		for key, s in pairs(VIEW.states) do
-			if key:sub(1, 6) == "steam_" then
+			if key:sub(1, 6) == "steam_" or key == "shared" then
 				local t = {}
 				for _, n in ipairs(VIEW.SAVED) do t[n] = s[n] end
 				out[key] = VIEW.copy(t)
@@ -1131,7 +1157,9 @@
 				defaultScaleOffset  = defaultScaleOffset,
 				showTemplatePreview = showTemplatePreview,
 				imageCheck          = imageCheck,
-				players             = VIEW.savedProfiles(),   -- #58: each player's own HUD settings, by Steam ID
+				players             = VIEW.savedProfiles(),   -- #58: each player's own HUD settings, by Steam ID (+ "shared")
+				ownHud              = VIEW.ownHud,            -- who switched Shared HUD off (v1.6.4)
+				hudTold             = VIEW.told,              -- who got the one-time chat note
 				uiOpaque            = uiOpaque,
 				hudOff              = hudOff,
 				hudPos              = hudRootOffsetXY,   -- (the object's: only used as a new player's start)
@@ -1198,6 +1226,11 @@
 		if type(data.hudPos) == "string" and CUSTOM.parseXY(data.hudPos) then hudRootOffsetXY = data.hudPos end
 		if type(data.hideSetTemplate) == "boolean" then hideSetTemplate = data.hideSetTemplate end
 		if type(data.players) == "table" then VIEW.saved = data.players end   -- VIEW.init (onLoad) takes them
+		for _, pair in ipairs({ { "ownHud", VIEW.ownHud }, { "hudTold", VIEW.told } }) do
+			if type(data[pair[1]]) == "table" then
+				for k, v in pairs(data[pair[1]]) do if type(k) == "string" and v == true then pair[2][k] = true end end
+			end
+		end
 		-- Upgrade history from older saves (adds size info, name-only display)
 		for _, entry in ipairs(tokenHistory) do prepareHistoryEntry(entry) end
 	    refreshTemplateCache()
@@ -1603,9 +1636,9 @@
 	-- id, so it looks like an object click (v1.6.3 fix: renaming on the HUD did nothing). Only the
 	-- owner can see their HUD bar, so their colour is enough to know it's theirs.
 	function RENAME.notMine(player)
-		if RENAME.viewer == nil or VIEW.current == nil or RENAME.viewer == VIEW.current then return false end
+		if RENAME.viewer == nil or VIEW.current == nil or VIEW.same(RENAME.viewer, VIEW.current) then return false end
 		local colour = (type(player) == "userdata" or type(player) == "table") and player.color or nil
-		return not (colour and colour == RENAME.viewer)
+		return not (colour and VIEW.same(colour, RENAME.viewer))
 	end
 
 	local function openRename(slot)
@@ -2226,6 +2259,27 @@
 		setHudButtonLook("TokenApplier_hud_customiseToggle", nil, style)
 		setPressedExtras(HUD, "TokenApplier_hud_customiseToggle", CUSTOM.open, 1)
 		if not CUSTOM.open then ARRANGE.stop() end   -- closing customise ends arranging (its button lives there)
+	end
+
+	-- Shared HUD (v1.6.4, #125): ON = this player shares one HUD with everyone else who has it on (the
+	-- default, like before 1.6); OFF = a HUD of their own. HUD only. The player stays in Customise.
+	function btn_toggleSharedHud(player, _, _)
+		local v = VIEW.current
+		if not v or v == "OUI" then return end
+		local base = VIEW.baseKey(v)
+		VIEW.store(v)                                          -- keep the values of the HUD they're leaving
+		VIEW.ownHud[base] = (not VIEW.ownHud[base]) or nil
+		VIEW.load(v)                                           -- ... and switch to the other one's
+		VIEW.loaded = v
+		settingsOpen, CUSTOM.open = true, true                 -- stay where the switch is
+		saveState()
+		rebuildHUD()
+		if VIEW.ownHud[base] then
+			printToColor("Token Applier: " .. HUD.playerName(v) .. ", this HUD is now yours: your changes don't affect anyone else. "
+				.. "Customise → Shared HUD to share one again.", v, { 0.6, 0.85, 1 })
+		else
+			printToColor("Token Applier: " .. HUD.playerName(v) .. ", you're back on the shared HUD: changes here show for everyone sharing it.", v, { 0.6, 0.85, 1 })
+		end
 	end
 
 	-- Selection colour (#102): a new colour rebuilds both UIs in it (every build reads BTN_STYLE)
@@ -3711,9 +3765,9 @@
 	    table.insert(lines, '  active="' .. ((settingsOpen and CUSTOM.open) and "True" or "False") .. '"')
 	    table.insert(lines, '  rectAlignment="LowerCenter" offsetXY="-192 2" width="120" height="' .. CUSTOM.hudPanelH .. '" color="#00000000">')
 	    table.insert(lines, '  ' .. roundedPanelBg(120, CUSTOM.hudPanelH, op(CFG.SETTINGS_PANEL_COLOR), CUSTOM.panelRimColor()))
-	    table.insert(lines, '  <VerticalLayout spacing="4" padding="2 2 6 4" childAlignment="UpperCenter" childForceExpandHeight="false">')
+	    table.insert(lines, '  <VerticalLayout spacing="4" padding="2 2 4 4" childAlignment="UpperCenter" childForceExpandHeight="false">')
 	    local function title(text)
-	        return '    <Text text="' .. text .. '" color="' .. CFG.SETTINGS_TITLE_COLOR .. '" fontSize="10" fontStyle="Bold" alignment="MiddleCenter" preferredWidth="116" preferredHeight="16" />'
+	        return '    <Text text="' .. text .. '" color="' .. CFG.SETTINGS_TITLE_COLOR .. '" fontSize="10" fontStyle="Bold" alignment="MiddleCenter" preferredWidth="116" preferredHeight="14" />'
 	    end
 	    local function cBtn(id, fn, label, tip, w)
 	        return '      <Button' .. id .. ' onClick="' .. g .. '/' .. fn .. '" ' .. btnStyle("settingsItem") .. ' fontSize="9" tooltip="' .. tip .. '" preferredWidth="' .. w .. '" preferredHeight="22">'
@@ -3722,6 +3776,15 @@
 	    local function row(inner)
 	        return '    <HorizontalLayout spacing="4" childAlignment="MiddleCenter" childForceExpandWidth="false" preferredHeight="22">' .. inner .. '</HorizontalLayout>'
 	    end
+	    -- Whose HUD this is (#125) and the Shared HUD switch (v1.6.4). The panel is full: 204 tall exactly
+	    -- (callout 10 + switch 22 + 3 × (title 14 + row 22) + Reset 22, 9 gaps of 4, padding 6). #125 reworks it.
+	    table.insert(lines, '    <Text id="TokenApplier_hud_hudOwner" text="' .. xmlAttrText(HUD.calloutText()) .. '" color="#FDD835" fontSize="8" fontStyle="Italic"'
+	        .. ' alignment="MiddleCenter" resizeTextForBestFit="true" resizeTextMinSize="6" resizeTextMaxSize="8" preferredWidth="116" preferredHeight="10" />')
+	    local shStyle = (VIEW.keyOf(VIEW.current or "OUI") == "shared") and "toggleOn" or "toggleOff"
+	    table.insert(lines, row('<Button onClick="' .. g .. '/btn_toggleSharedHud" ' .. btnStyle(shStyle) .. ' fontSize="9"'
+	        .. ' tooltip="Shared HUD: ON = one HUD shared with every player who has it on (the HUD before 1.6). OFF = a HUD of your own: only you see it and your changes affect nobody else."'
+	        .. ' preferredWidth="116" preferredHeight="22"><Text text="' .. (shStyle == "toggleOn" and "Shared HUD: ON" or "Shared HUD: OFF") .. '" color="' .. BTN_STYLE[shStyle].textColor
+	        .. '" fontSize="9" width="116" height="22" alignment="MiddleCenter" /></Button>'))
 	    -- Selection colour (#102, #119): [the colour itself, opens TTS's colour picker][Reset]
 	    table.insert(lines, title("Selection colour"))
 	    table.insert(lines, row(CUSTOM.colourBtnXml(g .. '/btn_pickSelectColor', 'preferredWidth="80" preferredHeight="22"')
@@ -4009,6 +4072,37 @@
 		return UI.getAttribute(HUD.copyId(HUD_ROOT_ID, HUD.copies[1]), "id") ~= nil
 	end
 
+	-- A seat's player name for messages: their Steam name, or "<colour> seat" if TTS doesn't give one
+	function HUD.playerName(colour)
+		local p = Player[colour]
+		local name = p and p.steam_name
+		if type(name) == "string" and name ~= "" then return name end
+		return tostring(colour) .. " seat"
+	end
+
+	-- The callout at the top of the HUD Customise panel (#125): whose HUD the changes go to
+	function HUD.calloutText()
+		local c = VIEW.current
+		if not c or c == "OUI" then return "" end
+		if VIEW.keyOf(c) == "shared" then return "Shared HUD: changes show for everyone sharing it" end
+		return "This HUD is for " .. HUD.playerName(c)
+	end
+
+	-- One chat line, once per player ever (saved), the first time they get a HUD copy: only that player
+	-- sees it (printToColor), named so they know it's for them. Shared HUD is the default (v1.6.4).
+	function HUD.tellNewPlayers()
+		local any = false
+		for _, c in ipairs(HUD.copies) do
+			local base = VIEW.baseKey(c)
+			if base:sub(1, 6) == "steam_" and not VIEW.told[base] then
+				VIEW.told[base], any = true, true
+				printToColor("Token Applier: " .. HUD.playerName(c) .. ", you can now have a HUD of your own that only you see and change. "
+					.. "Yours is shared with the table for now: open ⚙ → Customise → Shared HUD to make it yours.", c, { 0.6, 0.85, 1 })
+			end
+		end
+		if any then saveState() end
+	end
+
 	-- One player's copy of the HUD (#58): the normal build, with "__<colour>" added to every id and
 	-- the top-level pieces (root, restore button, placement overlay) visible to that colour only.
 	-- Hiding a parent hides everything inside it, so only the top-level pieces need visibility.
@@ -4137,7 +4231,12 @@
 					owners[c] = VIEW.keyOf(c)   -- whose settings this copy was built with
 				end
 				local ours   = guardAgainstOtherDefaults(table.concat(copies, "\n"))
-				HUD.copies, HUD.owners = colours, owners
+				local groups = {}
+				for _, c in ipairs(colours) do
+					groups[owners[c]] = groups[owners[c]] or {}
+					table.insert(groups[owners[c]], c)
+				end
+				HUD.copies, HUD.owners, HUD.groups = colours, owners, groups
 				local xml    = table.concat(elementsToXml(others, {}), "\n") .. "\n" .. ours
 				if HUD_DEBUG then print("[HUD 1.4 test] kept " .. #others .. " other top-level UI element(s)") end
 				if HUD_DEBUG and not debugReportDone then
@@ -4157,6 +4256,7 @@
 						HUD.show("TokenApplier_hud_restore")
 					end
 				end)
+				HUD.tellNewPlayers()
 				-- The fresh HUD starts with the dynamic panel closed; clear each copy's flags so the
 				-- selection loop re-opens it on its next tick if that player has a model with tokens selected
 				for _, c in ipairs(HUD.copies) do
@@ -4442,11 +4542,15 @@
 				if #sel > 0 then tryCompleteTransfer(colour, sel[1].getGUID()) end
 			end
 			-- #58 stage 3: each HUD copy follows ITS player's selection; the object follows anyone's
-			for _, c in ipairs(HUD.copies) do
-				local mine = pendingTransfers[c] and {} or getPlayerSelection(c)
-				if not idle(VIEW.stateOf(c), mine) then VIEW.run(c, updatePanel, mine) end
+			-- (the Shared HUD follows anyone's selection, like the object: v1.6.4)
+			local anyone = getSelection()
+			local viewers = VIEW.viewers()
+			for i = 2, #viewers do   -- [1] is the OUI
+				local c = viewers[i]
+				local sel = (HUD.owners[c] == "shared") and anyone or (pendingTransfers[c] and {} or getPlayerSelection(c))
+				if not idle(VIEW.stateOf(c), sel) then VIEW.run(c, updatePanel, sel) end
 			end
-			VIEW.run("OUI", updatePanel, getSelection())
+			VIEW.run("OUI", updatePanel, anyone)
 		end
 		-- pcall: one error used to end this loop, so the dynamic buttons were gone until a reload (#114).
 		-- Now it is reported once and the loop carries on.
