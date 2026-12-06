@@ -1,5 +1,5 @@
 -- ==============================================================
---  Token Applier – v1.6.0
+--  Token Applier – v1.6.1
 --  One controller handles any token type via full JSON template
 -- ==============================================================
 
@@ -383,8 +383,55 @@
 	        .. look
 	end
 
+-- ──────────────────────────────────────────────────────────────
+--  ONE HUD PER PLAYER  (#58)
+--  Every seated colour (and Black) gets its own copy of the HUD in the screen UI. Each copy is built
+--  by the same buildHUDXml; afterwards every element id in it gets "__<colour>" added on the end
+--  (TokenApplier_hud_settings → TokenApplier_hud_settings__Red), and only that colour can see it.
+--  HUD.setAttribute / show / hide / getAttribute work like TTS's UI.* and take the PLAIN id; they
+--  update every copy. So a new feature is built once in buildHUDXml and updated through HUD.*, and
+--  every player's copy gets it. Grey spectators get no copy: they can't select models.
+-- ──────────────────────────────────────────────────────────────
+
+	-- HUD.copies: the colours that have a copy in the screen UI right now (set by rebuildHUD)
+	local HUD = { copies = {} }
+
+	function HUD.copyId(id, colour)
+		return id .. "__" .. colour
+	end
+
+	function HUD.setAttribute(id, attr, value)
+		for _, c in ipairs(HUD.copies) do UI.setAttribute(HUD.copyId(id, c), attr, value) end
+	end
+	function HUD.show(id)
+		for _, c in ipairs(HUD.copies) do UI.show(HUD.copyId(id, c)) end
+	end
+	function HUD.hide(id)
+		for _, c in ipairs(HUD.copies) do UI.hide(HUD.copyId(id, c)) end
+	end
+	-- Read from the first copy (all copies show the same state for now)
+	function HUD.getAttribute(id, attr)
+		if not HUD.copies[1] then return nil end
+		return UI.getAttribute(HUD.copyId(id, HUD.copies[1]), attr)
+	end
+
+	-- The colours that should have a HUD copy: everyone seated except Grey, in a fixed order
+	-- so two lists can be compared
+	function HUD.coloursWanted()
+		local out, seen = {}, {}
+		for _, p in ipairs(Player.getPlayers()) do
+			local c = p.color
+			if type(c) == "string" and c ~= "Grey" and not seen[c] then
+				seen[c] = true
+				table.insert(out, c)
+			end
+		end
+		table.sort(out)
+		return out
+	end
+
 	-- Live-updates a button whose label is a child Text with id "<id>_text".
-	-- ui = UI (HUD) or self.UI (OUI).
+	-- ui = HUD (every HUD copy) or self.UI (OUI).
 	-- TTS QUIRK: a Button's own textColor (set at build time by btnStyle) gets re-applied over
 	-- its child Text when the button's colours change. So textColor must be updated on the
 	-- Button too, or a button built in its red "off" state keeps red text after turning on.
@@ -397,15 +444,15 @@
 	end
 
 	local function setHudButtonLook(id, text, styleName)
-	    setButtonLook(UI, id, text, styleName)
+	    setButtonLook(HUD, id, text, styleName)
 	end
 
 	-- #108: a HUD toggle whose TEXT colour changes (Drag, Set Template I/O) is built twice, an ON copy
 	-- "<id>_on" and an OFF copy "<id>_off" (see toggleCopies in buildHUDXml). A click just swaps which copy
 	-- shows. Recolouring text in place doesn't stick in TTS, which is why these used to rebuild the HUD.
 	local function setHudToggle(id, on)
-	    UI.setAttribute(id .. "_on",  "active", on and "True" or "False")
-	    UI.setAttribute(id .. "_off", "active", on and "False" or "True")
+	    HUD.setAttribute(id .. "_on",  "active", on and "True" or "False")
+	    HUD.setAttribute(id .. "_off", "active", on and "False" or "True")
 	end
 
 	-- The parts of the "pressed" look that colours can't do, for a live switch (setButtonLook does the
@@ -1147,15 +1194,15 @@
 		-- HUD banner stays hidden while the HUD itself is minimised or switched off
 		local hudShow = sc and hudVisible and not hudOff
 		self.UI.setAttribute("sizeWarningPanel",  "active", sc and "True" or "False")
-		UI.setAttribute("TokenApplier_hud_sizeWarning",     "active", hudShow and "True" or "False")
+		HUD.setAttribute("TokenApplier_hud_sizeWarning",     "active", hudShow and "True" or "False")
 		if sc then
 			local massive = (sc == "massive")
 			self.UI.setAttribute("sizeWarningPanel",  "color", op(massive and "#5A1A00F2" or "#3A3A0AF2"))
 			self.UI.setAttribute("sizeWarningText",   "text",  massive and "⚠ Very large object — expect some lag" or "⚠ Large object")
 			-- HUD banner is a Button (for rounded corners), so it takes "colors" (all 4 states the same)
 			local hc = massive and "#5A1A00FF" or "#3A3A0AFF"
-			UI.setAttribute("TokenApplier_hud_sizeWarning",     "colors", hc .. "|" .. hc .. "|" .. hc .. "|" .. hc)
-			UI.setAttribute("TokenApplier_hud_sizeWarningText", "text",  massive and "⚠ Very large" or "⚠ Large object")
+			HUD.setAttribute("TokenApplier_hud_sizeWarning",     "colors", hc .. "|" .. hc .. "|" .. hc .. "|" .. hc)
+			HUD.setAttribute("TokenApplier_hud_sizeWarningText", "text",  massive and "⚠ Very large" or "⚠ Large object")
 		end
 	end
 
@@ -1252,7 +1299,7 @@
 	local function closeRename()
 		RENAME.index, RENAME.pending = nil, nil
 		self.UI.hide("renamePanel")
-		UI.hide("TokenApplier_hud_renamePanel")
+		HUD.hide("TokenApplier_hud_renamePanel")
 	end
 
 	local function openRename(slot)
@@ -1264,9 +1311,9 @@
 		local name = stripBBCode(entry.name or "")
 		RENAME.text = name
 		self.UI.setAttribute("renameInput", "text", name)
-		UI.setAttribute("TokenApplier_hud_renameInput", "text", name)
+		HUD.setAttribute("TokenApplier_hud_renameInput", "text", name)
 		self.UI.show("renamePanel")
-		UI.show("TokenApplier_hud_renamePanel")
+		HUD.show("TokenApplier_hud_renamePanel")
 	end
 
 	local function renameHistoryEntry(index, newName)
@@ -1364,10 +1411,10 @@
 		historyEditMode = on
 		if on then
 			self.UI.show("deleteOverlayPanel")
-			UI.show("TokenApplier_hud_deleteOverlayPanel")
+			HUD.show("TokenApplier_hud_deleteOverlayPanel")
 		else
 			self.UI.hide("deleteOverlayPanel")
-			UI.hide("TokenApplier_hud_deleteOverlayPanel")
+			HUD.hide("TokenApplier_hud_deleteOverlayPanel")
 		end
 		local style = on and EDIT_ON_STYLE or EDIT_OFF_STYLE
 		-- Edit History is double height normally; in edit mode it drops to one row and Clear History
@@ -1379,12 +1426,12 @@
 		self.UI.setAttribute("clearHistoryBtn", "active", on and "True" or "False")
 		-- HUD versions
 		setHudButtonLook("TokenApplier_hud_editHistoryBtn", on and HUD_EDIT_ON_LABEL or HUD_EDIT_OFF_LABEL, style)
-		setPressedExtras(UI, "TokenApplier_hud_editHistoryBtn", on, 1)
-		UI.setAttribute("TokenApplier_hud_editHistoryBtn", "preferredHeight", on and HIST_LOOK.editH.hudShort or HIST_LOOK.editH.hudTall)
-		UI.setAttribute("TokenApplier_hud_clearHistoryBtn", "active", on and "True" or "False")
+		setPressedExtras(HUD, "TokenApplier_hud_editHistoryBtn", on, 1)
+		HUD.setAttribute("TokenApplier_hud_editHistoryBtn", "preferredHeight", on and HIST_LOOK.editH.hudShort or HIST_LOOK.editH.hudTall)
+		HUD.setAttribute("TokenApplier_hud_clearHistoryBtn", "active", on and "True" or "False")
 		-- Row 3: Move History steps aside for Clear All History in delete mode
-		if on then self.UI.hide("moveHistoryBtn") ; UI.hide("TokenApplier_hud_moveHistoryBtn")
-		else       self.UI.show("moveHistoryBtn") ; UI.show("TokenApplier_hud_moveHistoryBtn") end
+		if on then self.UI.hide("moveHistoryBtn") ; HUD.hide("TokenApplier_hud_moveHistoryBtn")
+		else       self.UI.show("moveHistoryBtn") ; HUD.show("TokenApplier_hud_moveHistoryBtn") end
 	end
 
 	-- HistoryEdit button
@@ -1398,7 +1445,7 @@
 		setButtonLook(self.UI, "moveHistoryBtn", MOVE_LABEL[on], style)
 		setPressedExtras(self.UI, "moveHistoryBtn", on, 2)
 		setHudButtonLook("TokenApplier_hud_moveHistoryBtn", MOVE_LABEL[on], style)
-		setPressedExtras(UI, "TokenApplier_hud_moveHistoryBtn", on, 1)
+		setPressedExtras(HUD, "TokenApplier_hud_moveHistoryBtn", on, 1)
 	end
 
 	function MOVE.start()
@@ -1406,14 +1453,14 @@
 		closeRename()                                             -- its slot index could shift under it
 		MOVE.on, MOVE.picked = true, nil
 		setMoveButtonLook(true)
-		self.UI.show("moveFrame") ; UI.show("TokenApplier_hud_moveFrame")   -- yellow "act here" frame
+		self.UI.show("moveFrame") ; HUD.show("TokenApplier_hud_moveFrame")   -- yellow "act here" frame
 		refreshHistorySlots()
 	end
 
 	function MOVE.stop()
 		MOVE.on, MOVE.picked = false, nil
 		setMoveButtonLook(false)
-		self.UI.hide("moveFrame") ; UI.hide("TokenApplier_hud_moveFrame")
+		self.UI.hide("moveFrame") ; HUD.hide("TokenApplier_hud_moveFrame")
 		refreshHistorySlots()   -- clears the picked frame
 	end
 
@@ -1634,10 +1681,10 @@
 			if on then
 				-- Skip what's already showing: show() replays the Grow animation even on a visible panel
 				-- (restoring the HUD with settings open made Token History animate twice)
-				local a = tostring(UI.getAttribute(id, "active") or "")
-				if a:lower() ~= "true" then UI.show(id) end
-			elseif instant then UI.setAttribute(id, "active", "False")
-			else UI.hide(id) end
+				local a = tostring(HUD.getAttribute(id, "active") or "")
+				if a:lower() ~= "true" then HUD.show(id) end
+			elseif instant then HUD.setAttribute(id, "active", "False")
+			else HUD.hide(id) end
 		end
 		local column = settingsOpen and not CUSTOM.open
 		for _, id in ipairs(ids) do setShown(id, settingsOpen) end
@@ -1651,10 +1698,10 @@
 		-- Settings backdrop (#100) only exists when Backgrounds is on
 		if CUSTOM.bgLevels[CUSTOM.bg].color then setShown("TokenApplier_hud_settingsBg", settingsOpen) end
 		setShown("TokenApplier_hud_deleteOverlayPanel", historyEditMode)
-		UI.setAttribute("TokenApplier_hud_clearHistoryBtn", "active", historyEditMode and "True" or "False")
-		UI.setAttribute("TokenApplier_hud_settings", "colors",
+		HUD.setAttribute("TokenApplier_hud_clearHistoryBtn", "active", historyEditMode and "True" or "False")
+		HUD.setAttribute("TokenApplier_hud_settings", "colors",
 			BTN_STYLE[settingsOpen and HUD_SETTINGS_OPEN_STYLE or HUD_SETTINGS_CLOSED_STYLE].colors)
-		setPressedExtras(UI, "TokenApplier_hud_settings", settingsOpen, 1)   -- pressed in while settings are open
+		setPressedExtras(HUD, "TokenApplier_hud_settings", settingsOpen, 1)   -- pressed in while settings are open
 	end
 
 	function hud_toggleVisible(player, _, _)
@@ -1664,13 +1711,13 @@
 			-- pieces off instantly BEFORE the HUD reappears (no flicker of the panel shrinking).
 			-- Open: show them AFTER, because show animations can't play inside the hidden HUD.
 			if not settingsOpen then syncHudSettings(true) end
-			UI.show("TokenApplier_hud_root")
-			UI.hide("TokenApplier_hud_restore")
+			HUD.show("TokenApplier_hud_root")
+			HUD.hide("TokenApplier_hud_restore")
 			if settingsOpen then syncHudSettings() end
 			refreshSizeWarning()   -- bring the size banner back if the template needs it
 		else
-			UI.hide("TokenApplier_hud_root")
-			UI.show("TokenApplier_hud_restore")
+			HUD.hide("TokenApplier_hud_root")
+			HUD.show("TokenApplier_hud_restore")
 		end
 	end
 
@@ -1694,7 +1741,7 @@
 	local function refreshDefaultScaleLabel()
 		local label = string.format("%.1f", defaultScaleOffset)
 		self.UI.setAttribute("defaultScaleLabel", "text", "Default Scale: " .. label)
-		UI.setAttribute("TokenApplier_hud_defaultScaleLabel", "text", "Default Scale: " .. label)
+		HUD.setAttribute("TokenApplier_hud_defaultScaleLabel", "text", "Default Scale: " .. label)
 	end
 
 	function btn_defaultScaleUp(_, _)
@@ -1713,7 +1760,7 @@
 	function btn_toggleHudDraggable(_, _)
 		hudDraggable = not hudDraggable
 		if not hudDraggable then
-			local pos = UI.getAttribute("TokenApplier_hud_root", "offsetXY")
+			local pos = HUD.getAttribute("TokenApplier_hud_root", "offsetXY")
 			print("[DragDebug] getAttribute returned: " .. tostring(pos))
 			print("[DragDebug] hudRootOffsetXY is: " .. tostring(hudRootOffsetXY))
 			-- Only take a spot that isn't simply where we put the HUD ourselves: with HUD scale that's
@@ -1725,16 +1772,16 @@
 			end
 			saveState()
 		end
-		UI.setAttribute("TokenApplier_hud_root", "allowDragging", hudDraggable and "true" or "false")
+		HUD.setAttribute("TokenApplier_hud_root", "allowDragging", hudDraggable and "true" or "false")
 		setHudToggle("TokenApplier_hud_dragToggleBtn", hudDraggable)   -- #108: no rebuild
 	end
 
 	function btn_toggleHudPlacement(_, _)
 		hudPlacementMode = not hudPlacementMode
 		if hudPlacementMode then
-			UI.show("TokenApplier_hud_placementOverlay")
+			HUD.show("TokenApplier_hud_placementOverlay")
 		else
-			UI.hide("TokenApplier_hud_placementOverlay")
+			HUD.hide("TokenApplier_hud_placementOverlay")
 		end
 		-- #108: no rebuild. Place and Cancel both have white text, so only the colours and label change,
 		-- which setAttribute handles fine (the text-colour quirk never comes up)
@@ -1753,17 +1800,17 @@
 		hudRootOffsetXY  = chosen
 		hudPlacementMode = false
 		if settingsOpen then btn_toggleSettings() end  -- close settings (OUI too) so it doesn't linger
-		UI.hide("TokenApplier_hud_placementOverlay")
+		HUD.hide("TokenApplier_hud_placementOverlay")
 		setHudButtonLook("TokenApplier_hud_placeBtn", "Place", "settingsItem")
 		for _, pos in ipairs(HUD_POSITIONS) do
-			UI.setAttribute("TokenApplier_hud_pos_" .. pos.id, "active", (pos.hudXY ~= hudRootOffsetXY) and "True" or "False")
+			HUD.setAttribute("TokenApplier_hud_pos_" .. pos.id, "active", (pos.hudXY ~= hudRootOffsetXY) and "True" or "False")
 		end
 		saveState()
 		-- Wait out a UI write in progress: it would put the old spot back (same as setHudScale)
 		Wait.condition(function()
 			if hudOff or applierDestroyed then return end
 			for _, rid in ipairs({ "TokenApplier_hud_root", "TokenApplier_hud_restore" }) do
-				UI.setAttribute(rid, "offsetXY", CUSTOM.hudXY())
+				HUD.setAttribute(rid, "offsetXY", CUSTOM.hudXY())
 			end
 		end, function() return not UI.loading end)
 	end
@@ -1808,7 +1855,7 @@
 				setButtonLook(self.UI, "customiseToggleBtn", nil, "settingsItem")   -- pop the button back out
 				setPressedExtras(self.UI, "customiseToggleBtn", false, 2)
 				setHudButtonLook("TokenApplier_hud_customiseToggle", nil, "settingsItem")
-				setPressedExtras(UI, "TokenApplier_hud_customiseToggle", false, 1)
+				setPressedExtras(HUD, "TokenApplier_hud_customiseToggle", false, 1)
 			end
 		end
 		-- HUD side (also recolours the HUD ⚙). While minimised, restore catches it up instead.
@@ -1839,8 +1886,8 @@
 		-- HUD: the debug buttons (syncHudSettings; while minimised, restore catches up), then the button look
 		if hudVisible then syncHudSettings() end
 		setHudButtonLook("TokenApplier_hud_debugToggle", nil, style)
-		setPressedExtras(UI, "TokenApplier_hud_debugToggle", debugOpen, 1)
-		UI.setAttribute("TokenApplier_hud_debugToggle", "tooltip", tip)
+		setPressedExtras(HUD, "TokenApplier_hud_debugToggle", debugOpen, 1)
+		HUD.setAttribute("TokenApplier_hud_debugToggle", "tooltip", tip)
 	end
 
 	-- Customise panel (1.4.3): opened from settings. Updates in place, no rebuild (like Debug above).
@@ -1860,7 +1907,7 @@
 		-- HUD: the customise panel in, the settings column out (or back), then the button look
 		if hudVisible then syncHudSettings() end
 		setHudButtonLook("TokenApplier_hud_customiseToggle", nil, style)
-		setPressedExtras(UI, "TokenApplier_hud_customiseToggle", CUSTOM.open, 1)
+		setPressedExtras(HUD, "TokenApplier_hud_customiseToggle", CUSTOM.open, 1)
 		if not CUSTOM.open then ARRANGE.stop() end   -- closing customise ends arranging (its button lives there)
 	end
 
@@ -1911,7 +1958,7 @@
 		saveState()
 		self.UI.setAttribute("hudScaleBtn_text", "text", CUSTOM.scaleLabel())
 		if hudOff then return end
-		UI.setAttribute("TokenApplier_hud_scaleBtn_text", "text", CUSTOM.scaleLabel())
+		HUD.setAttribute("TokenApplier_hud_scaleBtn_text", "text", CUSTOM.scaleLabel())
 		local click = {}
 		CUSTOM.hudScaleClick = click
 		Wait.time(function()
@@ -1920,8 +1967,8 @@
 			Wait.condition(function()
 				if hudOff or CUSTOM.hudScaleClick ~= click then return end
 				for _, id in ipairs({ "TokenApplier_hud_root", "TokenApplier_hud_restore" }) do
-					UI.setAttribute(id, "offsetXY", CUSTOM.hudXY())
-					UI.setAttribute(id, "scale",    CUSTOM.scaleXml())
+					HUD.setAttribute(id, "offsetXY", CUSTOM.hudXY())
+					HUD.setAttribute(id, "scale",    CUSTOM.scaleXml())
 				end
 			end, function() return not UI.loading end)
 		end, CUSTOM.hudScaleWait)
@@ -2049,9 +2096,9 @@
 	function btn_toggleSetTemplate(_, _)
 		hideSetTemplate = not hideSetTemplate
 		if hideSetTemplate then
-			UI.hide("TokenApplier_hud_setTemplate")
+			HUD.hide("TokenApplier_hud_setTemplate")
 		else
-			UI.show("TokenApplier_hud_setTemplate")
+			HUD.show("TokenApplier_hud_setTemplate")
 		end
 		setHudToggle("TokenApplier_hud_templateVis", not hideSetTemplate)   -- #108: no HUD rebuild
 		rebuildXML()   -- the object's own Set Template button (an object rebuild is small, and its colours are always right)
@@ -2090,7 +2137,7 @@
 		if ARRANGE.on then return end   -- arranging the Custom layout keeps the buttons up, model or not (#101)
 		if not dynPanelVisible then return end
 		self.UI.hide("dynamicPanel")
-		UI.hide("TokenApplier_hud_dynPanel")
+		HUD.hide("TokenApplier_hud_dynPanel")
 		dynPanelVisible   = false
 		lastSelectedGUID  = nil
 		selectedTokenGUID = nil
@@ -2101,14 +2148,14 @@
 	local function activateDynamicPanel()
 		if dynPanelVisible then return end
 		self.UI.show("dynamicPanel")
-		UI.show("TokenApplier_hud_dynPanel")
+		HUD.show("TokenApplier_hud_dynPanel")
 		dynPanelVisible = true
 	end
 
 	-- Line up / Radial label on both UIs (the style never changes, see LINEUP)
 	local function setLineUpLabel(isLineUp)
 		self.UI.setAttribute("dynLineUpToggle_text", "text", LINEUP.oui[isLineUp])
-		UI.setAttribute("TokenApplier_hud_dynLineUpToggle_text", "text", LINEUP.hud[isLineUp])
+		HUD.setAttribute("TokenApplier_hud_dynLineUpToggle_text", "text", LINEUP.hud[isLineUp])
 	end
 
 	-- Shows the dynamic panel populated for the given target model.
@@ -2163,7 +2210,7 @@
 		local s      = BTN_STYLE[isSelected and "dynSlotSelected" or "dynSlot"]
 		local shadow = isSelected and DYN_SLOT.shadowOn or DYN_SLOT.shadowOff
 		local ouiId, hudId = "dynSlot_" .. i, "TokenApplier_hud_dynSlot_" .. i
-		for _, pair in ipairs({ { self.UI, ouiId }, { UI, hudId } }) do
+		for _, pair in ipairs({ { self.UI, ouiId }, { HUD, hudId } }) do
 			local ui, id = pair[1], pair[2]
 			ui.setAttribute(id,           "colors",    s.colors)
 			ui.setAttribute(id,           "textColor", s.textColor)
@@ -2173,9 +2220,9 @@
 		if not tGUID then return end
 		local name = stripBBCode(getTokenName(tGUID))
 		self.UI.setAttribute(ouiId .. "_text", "text", shortName(name, 22, 2))
-		UI.setAttribute(hudId .. "_text",      "text", shortName(name, 28, 1))   -- one line, much more of the name
+		HUD.setAttribute(hudId .. "_text",      "text", shortName(name, 28, 1))   -- one line, much more of the name
 		local url = DYN_SLOT.imageFor(tGUID)
-		for _, pair in ipairs({ { self.UI, ouiId }, { UI, hudId } }) do
+		for _, pair in ipairs({ { self.UI, ouiId }, { HUD, hudId } }) do
 			local ui, id = pair[1], pair[2]
 			if url ~= "" then ui.setAttribute(id .. "_img", "image", url) end
 			ui.setAttribute(id .. "_img", "active", url ~= "" and "True" or "False")
@@ -2195,8 +2242,8 @@
 	local function refreshHistoryNav()
 		local pages = historyPageCount()
 		local function vis(ouiId, hudId, on)
-			if on then self.UI.show(ouiId) ; UI.show(hudId)
-			else       self.UI.hide(ouiId) ; UI.hide(hudId) end
+			if on then self.UI.show(ouiId) ; HUD.show(hudId)
+			else       self.UI.hide(ouiId) ; HUD.hide(hudId) end
 		end
 		vis("histPrev", "TokenApplier_hud_histPrev", historyPage > 0)
 		vis("histNext", "TokenApplier_hud_histNext", historyPage < pages - 1)
@@ -2205,10 +2252,10 @@
 			vis("histDot" .. p, "TokenApplier_hud_histDot" .. p, p <= pages)
 			local s = BTN_STYLE[(p - 1 == historyPage) and "historyDotOn" or "historyDotOff"]
 			self.UI.setAttribute("histDot" .. p,       "colors", s.colors)
-			UI.setAttribute("TokenApplier_hud_histDot" .. p,     "colors", s.colors)
+			HUD.setAttribute("TokenApplier_hud_histDot" .. p,     "colors", s.colors)
 		end
 		-- Main HUD backdrop (#100) widens to take in the ‹ › arrows once there's a 2nd page
-		if CUSTOM.bgOn() then UI.setAttribute("TokenApplier_hud_mainBg", "width", CUSTOM.mainBgW(pages)) end
+		if CUSTOM.bgOn() then HUD.setAttribute("TokenApplier_hud_mainBg", "width", CUSTOM.mainBgW(pages)) end
 	end
 
 	--refresh history slots using setAttribute system (prevent need for rebuilds)
@@ -2233,10 +2280,10 @@
 
 			-- Size badge (OUI + HUD): shown only for large/massive templates
 			self.UI.setAttribute("histBtn" .. i .. "_warn",      "active", sc and "True" or "False")
-			UI.setAttribute("TokenApplier_hud_hist_" .. i .. "_warn",      "active", sc and "True" or "False")
+			HUD.setAttribute("TokenApplier_hud_hist_" .. i .. "_warn",      "active", sc and "True" or "False")
 			if sc then
 				self.UI.setAttribute("histBtn" .. i .. "_warn",  "color",  SIZE_BADGE_COLOR[sc])
-				UI.setAttribute("TokenApplier_hud_hist_" .. i .. "_warn",  "color",  SIZE_BADGE_COLOR[sc])
+				HUD.setAttribute("TokenApplier_hud_hist_" .. i .. "_warn",  "color",  SIZE_BADGE_COLOR[sc])
 			end
 
 			-- OUI slot
@@ -2250,15 +2297,15 @@
 			self.UI.setAttribute("histBtn" .. i .. "_txt", "active",  hasImage and "False" or "True")
 
 			-- HUD slot
-			UI.setAttribute("TokenApplier_hud_hist_" .. i,              "colors",    BTN_STYLE[style].colors)
-			UI.setAttribute("TokenApplier_hud_hist_" .. i,              "textColor", BTN_STYLE[style].textColor)
-			UI.setAttribute("TokenApplier_hud_hist_" .. i,              "tooltip",   tooltipText)
+			HUD.setAttribute("TokenApplier_hud_hist_" .. i,              "colors",    BTN_STYLE[style].colors)
+			HUD.setAttribute("TokenApplier_hud_hist_" .. i,              "textColor", BTN_STYLE[style].textColor)
+			HUD.setAttribute("TokenApplier_hud_hist_" .. i,              "tooltip",   tooltipText)
 
-			UI.setAttribute("TokenApplier_hud_hist_" .. i .. "_img",    "image",     imgURL)
-			UI.setAttribute("TokenApplier_hud_hist_" .. i .. "_img",    "active",    hasImage and "True" or "False")
-			UI.setAttribute("TokenApplier_hud_hist_" .. i .. "_txt",    "text",      hudLabel)
-			UI.setAttribute("TokenApplier_hud_hist_" .. i .. "_txt",    "color",     hudColor)
-			UI.setAttribute("TokenApplier_hud_hist_" .. i .. "_txt",    "active",    hasImage and "False" or "True")
+			HUD.setAttribute("TokenApplier_hud_hist_" .. i .. "_img",    "image",     imgURL)
+			HUD.setAttribute("TokenApplier_hud_hist_" .. i .. "_img",    "active",    hasImage and "True" or "False")
+			HUD.setAttribute("TokenApplier_hud_hist_" .. i .. "_txt",    "text",      hudLabel)
+			HUD.setAttribute("TokenApplier_hud_hist_" .. i .. "_txt",    "color",     hudColor)
+			HUD.setAttribute("TokenApplier_hud_hist_" .. i .. "_txt",    "active",    hasImage and "False" or "True")
 
 			-- Name strip on picture slots (#98), OUI + HUD
 			local ouiStrip = HIST_LOOK.stripName(entry, HIST_LOOK.ouiStripChars)
@@ -2267,8 +2314,8 @@
 			self.UI.setAttribute("histBtn" .. i .. "_nameTxt", "text", ouiStrip)
 			-- Picked slot (Move History): its name plate hides so the white ring shows all round
 			if ouiStrip ~= "" and not picked then self.UI.show("histBtn" .. i .. "_name") else self.UI.hide("histBtn" .. i .. "_name") end
-			UI.setAttribute("TokenApplier_hud_hist_" .. i .. "_nameTxt", "text", hudStrip)
-			if hudStrip ~= "" and not picked then UI.show("TokenApplier_hud_hist_" .. i .. "_name") else UI.hide("TokenApplier_hud_hist_" .. i .. "_name") end
+			HUD.setAttribute("TokenApplier_hud_hist_" .. i .. "_nameTxt", "text", hudStrip)
+			if hudStrip ~= "" and not picked then HUD.show("TokenApplier_hud_hist_" .. i .. "_name") else HUD.hide("TokenApplier_hud_hist_" .. i .. "_name") end
 
 			-- OUI delete overlay slot
 			local delEntry = tokenHistory[histIndex(i)]
@@ -2278,14 +2325,14 @@
 
 			-- HUD delete overlay slot  
 			if delEntry and delEntry.imageURL and delEntry.imageURL ~= "" then
-				UI.setAttribute("TokenApplier_hud_delBtn" .. i, "image", delEntry.imageURL)
+				HUD.setAttribute("TokenApplier_hud_delBtn" .. i, "image", delEntry.imageURL)
 			end
 			
 			-- Update overlay slot images
 			self.UI.setAttribute("delBtn" .. i .. "_img",        "image",  imgURL)
 			self.UI.setAttribute("delBtn" .. i .. "_img",        "active", hasImage and "True" or "False")
-			UI.setAttribute("TokenApplier_hud_delBtn" .. i .. "_img",      "image",  imgURL)
-			UI.setAttribute("TokenApplier_hud_delBtn" .. i .. "_img",      "active", hasImage and "True" or "False")
+			HUD.setAttribute("TokenApplier_hud_delBtn" .. i .. "_img",      "image",  imgURL)
+			HUD.setAttribute("TokenApplier_hud_delBtn" .. i .. "_img",      "active", hasImage and "True" or "False")
 		end
 		refreshHistoryNav()
 	end
@@ -2296,13 +2343,13 @@
 		local count  = #tokens
 
 		-- HUD Remove All sits right under the last token name (#96)
-		UI.setAttribute("TokenApplier_hud_dynRemoveAll", "offsetXY", HUD_DYN.slotX .. " " .. HUD_DYN.removeAllY(math.min(count, MAX_TOKENS)))
+		HUD.setAttribute("TokenApplier_hud_dynRemoveAll", "offsetXY", HUD_DYN.slotX .. " " .. HUD_DYN.removeAllY(math.min(count, MAX_TOKENS)))
 
 		local showSpread = count >= 2 or ARRANGE.on   -- (arranging Custom shows them so they can be moved)
 		self.UI.setAttribute("dynSpreadUp",     "active", showSpread and "True" or "False")
 		self.UI.setAttribute("dynSpreadDown",   "active", showSpread and "True" or "False")
-		UI.setAttribute("TokenApplier_hud_dynSpreadUp",   "active", showSpread and "True" or "False")
-		UI.setAttribute("TokenApplier_hud_dynSpreadDown", "active", showSpread and "True" or "False")
+		HUD.setAttribute("TokenApplier_hud_dynSpreadUp",   "active", showSpread and "True" or "False")
+		HUD.setAttribute("TokenApplier_hud_dynSpreadDown", "active", showSpread and "True" or "False")
 
 		for i = 1, MAX_TOKENS do
 			local slotActive = (i <= count) and not ARRANGE.on   -- token rows hide while arranging Custom (#101)
@@ -2312,8 +2359,8 @@
 
 			self.UI.setAttribute(slotId,              "active", slotActive and "True" or "False")
 			self.UI.setAttribute("dynRemove_" .. i,   "active", slotActive and "True" or "False")
-			UI.setAttribute(hudSlotId,                "active", slotActive and "True" or "False")
-			UI.setAttribute("TokenApplier_hud_dynRemove_" .. i, "active", slotActive and "True" or "False")
+			HUD.setAttribute(hudSlotId,                "active", slotActive and "True" or "False")
+			HUD.setAttribute("TokenApplier_hud_dynRemove_" .. i, "active", slotActive and "True" or "False")
 
 			if slotActive and tGUID then
 				DYN_SLOT.paint(i, tGUID, selectedTokenGUID == tGUID)   -- name, picture, colours, shadow
@@ -3584,8 +3631,24 @@
 	local HUD_ROOT_ID = "TokenApplier_hud_root"
 
 	-- Is our HUD on the screen UI right now? (getAttribute on a missing id returns nil, no error)
+	-- Checks the first copy (#58); with no copies there's nothing of ours on screen.
 	local function hudIsOnScreen()
-		return UI.getAttribute(HUD_ROOT_ID, "id") ~= nil
+		if not HUD.copies[1] then return false end
+		return UI.getAttribute(HUD.copyId(HUD_ROOT_ID, HUD.copies[1]), "id") ~= nil
+	end
+
+	-- One player's copy of the HUD (#58): the normal build, with "__<colour>" added to every id and
+	-- the top-level pieces (root, restore button, placement overlay) visible to that colour only.
+	-- Hiding a parent hides everything inside it, so only the top-level pieces need visibility.
+	HUD.TOP_IDS = { "TokenApplier_hud_root", "TokenApplier_hud_restore", "TokenApplier_hud_placementOverlay" }
+	function HUD.buildCopy(guid, colour)
+		local xml = buildHUDXml(guid)
+		xml = xml:gsub('id="(TokenApplier_hud_[^"]*)"', function(id) return 'id="' .. HUD.copyId(id, colour) .. '"' end)
+		for _, id in ipairs(HUD.TOP_IDS) do
+			local tag = 'id="' .. HUD.copyId(id, colour) .. '"'
+			xml = xml:gsub(tag, tag .. ' visibility="' .. colour .. '"', 1)
+		end
+		return xml
 	end
 
 	local function isOurElement(el)
@@ -3684,7 +3747,13 @@
 				if hudOff and not hudIsOnScreen() then return end
 				local guid   = self.getGUID()
 				local others = withoutOurElements(UI.getXmlTable())
-				local ours   = hudOff and "" or guardAgainstOtherDefaults(buildHUDXml(guid))
+				-- One copy per seated colour (#58). HUD.copies is updated with the write, so HUD.*
+				-- calls from here on reach exactly the copies that exist.
+				local colours = hudOff and {} or HUD.coloursWanted()
+				local copies  = {}
+				for _, c in ipairs(colours) do table.insert(copies, HUD.buildCopy(guid, c)) end
+				local ours   = guardAgainstOtherDefaults(table.concat(copies, "\n"))
+				HUD.copies = colours
 				local xml    = table.concat(elementsToXml(others, {}), "\n") .. "\n" .. ours
 				if HUD_DEBUG then print("[HUD 1.4 test] kept " .. #others .. " other top-level UI element(s)") end
 				if HUD_DEBUG and not debugReportDone then
@@ -3698,9 +3767,9 @@
 				UI.setXml(xml)
 				if hudOff then return end
 				if not hudVisible then
-					UI.hide("TokenApplier_hud_root")
-					UI.hide("TokenApplier_hud_sizeWarning")
-					UI.show("TokenApplier_hud_restore")
+					HUD.hide("TokenApplier_hud_root")
+					HUD.hide("TokenApplier_hud_sizeWarning")
+					HUD.show("TokenApplier_hud_restore")
 				end
 				-- The fresh HUD starts with the dynamic panel closed; clear the flags so the
 				-- selection loop re-opens it on its next tick if a model with tokens is selected
@@ -3720,11 +3789,31 @@
 	local HUD_REPAIR_WINDOW  = 60
 	local hudRepairTimes     = {}   -- os.time() of each recent repair
 
+	HUD.repairStopped = false   -- gave up repairing for this session (seat checks carry on)
+
+	-- Same colours in both lists? (both come sorted from hudColoursWanted)
+	function HUD.sameColours(a, b)
+		if #a ~= #b then return false end
+		for i = 1, #a do if a[i] ~= b[i] then return false end end
+		return true
+	end
+
+	-- Someone sat down, stood up or changed seat (#58): rebuild so each seat has its own copy.
+	-- Called from the seat events and also by the watch below, in case an event is missed (#114).
+	function HUD.checkSeats()
+		if hudOff or applierDestroyed then return false end
+		if HUD.sameColours(HUD.coloursWanted(), HUD.copies) then return false end
+		rebuildHUD()
+		return true
+	end
+
 	local function startHudWatch()
 		local watchId
 		watchId = Wait.time(function()
 			if applierDestroyed then Wait.stop(watchId) return end
-			if hudOff or hudRebuildPending or UI.loading or hudIsOnScreen() then return end
+			if hudOff or hudRebuildPending or UI.loading then return end
+			if HUD.checkSeats() then return end
+			if HUD.repairStopped or not HUD.copies[1] or hudIsOnScreen() then return end
 
 			local now, recent = os.time(), {}
 			for _, t in ipairs(hudRepairTimes) do
@@ -3733,7 +3822,7 @@
 			hudRepairTimes = recent
 			if #hudRepairTimes >= HUD_REPAIR_LIMIT then
 				if HUD_DEBUG then print("[HUD 1.4 test] HUD keeps being removed by another script; self-repair stopped") end
-				Wait.stop(watchId)
+				HUD.repairStopped = true   -- stop repairing, but keep watching for seat changes
 				return
 			end
 			table.insert(hudRepairTimes, now)
@@ -3752,7 +3841,7 @@
 	-- redraw it in its default black.
 	refreshTemplateButton = function()
 	    self.UI.setAttribute("setTemplateBtn_text", "text", templateCache.label)
-	    UI.setAttribute("TokenApplier_hud_setTemplate_text", "text", hudTemplateLabel())
+	    HUD.setAttribute("TokenApplier_hud_setTemplate_text", "text", hudTemplateLabel())
 	end
 
 	-- refresh Preview indicator
@@ -4856,6 +4945,12 @@
 -- ──────────────────────────────────────────────────────────────
 	function onPlayerDisconnect(player)
 		pendingTransfers[player.color] = nil   -- don't leave their transfer waiting for whoever sits next
+		Wait.time(HUD.checkSeats, 1)   -- #58: their HUD copy goes (the player list updates a moment later)
+	end
+
+	-- #58: a seat change gives the new seat its own HUD copy and removes copies nobody is in
+	function onPlayerChangeColor(_)
+		Wait.time(HUD.checkSeats, 0.5)
 	end
 
 -- ──────────────────────────────────────────────────────────────
