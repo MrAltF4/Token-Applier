@@ -1,5 +1,5 @@
 -- ==============================================================
---  Token Applier – v1.6.2
+--  Token Applier – v1.6.3
 --  One controller handles any token type via full JSON template
 -- ==============================================================
 
@@ -956,6 +956,7 @@
 		local seed = VIEW.copy(s)
 		seed.settingsOpen, seed.customOpen, seed.place = false, false, false
 		seed.deleting, seed.moving, seed.movePicked, seed.arranging, seed.arrangePicked = false, false, nil, false, nil
+		seed.dynPanelVisible, seed.lastSelectedGUID, seed.selectedTokenGUID, seed.dynHideDelay, seed.dynSlots = false, nil, nil, false, {}
 		VIEW.seed = seed
 		for key, p in pairs(VIEW.saved or {}) do
 			if type(key) == "string" and key:sub(1, 6) == "steam_" then VIEW.states[key] = VIEW.fromSaved(p) end
@@ -1444,6 +1445,7 @@
 		sgap  = 4,     -- gap between token rows
 		remH  = 20,    -- Remove All bar height (short and wide, under the names)
 	}
+	HUD_DYN.slots = {}   -- [row] = token GUID on that row of the running viewer's token panel (per viewer, #58)
 	HUD_DYN.rw = HUD_DYN.sh                     -- ✕ buttons: square, same height as a name row
 	HUD_DYN.gridW = 4 * HUD_DYN.bw + 3 * HUD_DYN.gap                        -- modifier grid width (172)
 	HUD_DYN.slotX = HUD_DYN.pad + 4 * (HUD_DYN.bw + HUD_DYN.gap) + HUD_DYN.gap -- left edge of the token list
@@ -1505,6 +1507,20 @@
 			end
 		end
 		return 0
+	end
+
+	-- The ‹ / › arrow's colours: the selection colour when the selected template sits on a page in
+	-- that direction, so a selection that's off this page is still easy to find. dir = -1 ‹ (newer), 1 › (older).
+	-- Background only: recolouring an arrow's text in place doesn't stick in TTS.
+	function HIST_LOOK.arrowColors(dir)
+		local nav = BTN_STYLE.historyNav.colors
+		if not templateJSON then return nav end
+		local found = false
+		for _, e in ipairs(tokenHistory) do if e.json == templateJSON then found = true break end end
+		if not found then return nav end
+		local p = pageOfActive()
+		if (dir < 0 and p < historyPage) or (dir > 0 and p > historyPage) then return BTN_STYLE.histSelected.colors end
+		return nav
 	end
 
 	-- What makes two same-named tokens "the same" in history (#78): their tint and their image.
@@ -1583,8 +1599,13 @@
 	closeRename = VIEW.everyone(closeRename)
 
 	-- Did this click come from someone else's rename bar? (one rename at a time, for the whole table)
-	function RENAME.notMine()
-		return RENAME.viewer ~= nil and VIEW.current ~= nil and RENAME.viewer ~= VIEW.current
+	-- Also matched by the player's colour: a HUD text box's typing / Enter may arrive without the box's
+	-- id, so it looks like an object click (v1.6.3 fix: renaming on the HUD did nothing). Only the
+	-- owner can see their HUD bar, so their colour is enough to know it's theirs.
+	function RENAME.notMine(player)
+		if RENAME.viewer == nil or VIEW.current == nil or RENAME.viewer == VIEW.current then return false end
+		local colour = (type(player) == "userdata" or type(player) == "table") and player.color or nil
+		return not (colour and colour == RENAME.viewer)
 	end
 
 	local function openRename(slot)
@@ -1664,14 +1685,14 @@
 		closeRename()
 	end
 
-	function btn_renameTyped(_, value, _)
-		if RENAME.notMine() then return end
+	function btn_renameTyped(player, value, _)
+		if RENAME.notMine(player) then return end
 		RENAME.text = value or ""
 	end
 
 	-- Box finished editing (Enter or clicking away): save after RENAME.delay unless ✕/right-click/Save step in
-	function btn_renameHistory(_, value, _)
-		if not RENAME.index or RENAME.notMine() then return end
+	function btn_renameHistory(player, value, _)
+		if not RENAME.index or RENAME.notMine(player) then return end
 		RENAME.text = value or RENAME.text
 		local ticket = {}
 		RENAME.pending = ticket
@@ -1680,14 +1701,14 @@
 		end, RENAME.delay)
 	end
 
-	function btn_renameSave(_, _)
-		if RENAME.notMine() then return end
+	function btn_renameSave(player, _)
+		if RENAME.notMine(player) then return end
 		RENAME.pending = nil
 		applyRename()
 	end
 
-	function btn_renameCancel(_, _)
-		if RENAME.notMine() then return end
+	function btn_renameCancel(player, _)
+		if RENAME.notMine(player) then return end
 		closeRename()
 	end
 -- ──────────────────────────────────────────────────────────────
@@ -1903,7 +1924,6 @@
 		setHudButtonLook("TokenApplier_hud_dynRemoveAll", text, styleName)
 		setButtonLook(OUI, "dynRemoveAll", text, styleName)
 	end
-	setRemoveAllLook = VIEW.everyone(setRemoveAllLook)   -- the tokens are shared, so everyone sees "Sure?"
 
 	local function resetRemoveConfirm()
 		removeConfirm = nil
@@ -1944,7 +1964,7 @@
 	    end
 	    saveState()
 		invalidateTargetMap()
-	    hideDynamicPanel()
+	    HUD_DYN.modelChanged(targetGUID)   -- closes it for everyone looking at that model
 	    local targetObj  = getObjectFromGUID(targetGUID)
 	    local targetName = targetObj and targetObj.getName() or "Unknown"
 	    printToColor("Removed all tokens from " .. targetName, playerColor, { 1, 0.5, 0.5 })
@@ -2335,6 +2355,12 @@
 		{ "movePicked",      function() return MOVE.picked end,         function(v) MOVE.picked = v end },
 		{ "arranging",       function() return ARRANGE.on end,          function(v) ARRANGE.on = v end },
 		{ "arrangePicked",   function() return ARRANGE.picked end,      function(v) ARRANGE.picked = v end },
+		-- Token panel (#58 stage 3): each HUD shows its own player's selected model; the object shows anyone's
+		{ "dynPanelVisible",   function() return dynPanelVisible end,   function(v) dynPanelVisible = v end },
+		{ "lastSelectedGUID",  function() return lastSelectedGUID end,  function(v) lastSelectedGUID = v end },
+		{ "selectedTokenGUID", function() return selectedTokenGUID end, function(v) selectedTokenGUID = v end },
+		{ "dynHideDelay",      function() return dynHideDelay end,      function(v) dynHideDelay = v end },
+		{ "dynSlots",          function() return HUD_DYN.slots end,     function(v) HUD_DYN.slots = v or {} end },
 	}
 
 	-- The Custom layout's free cell {col, row} (11 buttons in 12 cells)
@@ -2468,7 +2494,7 @@
 	-- Hides the dynamic panel and resets selection state.
 	-- Replaces clearAllDynamicButtons().
 	function hideDynamicPanel()
-		if VIEW.any("arranging") then return end   -- someone arranging the Custom layout keeps the buttons up, model or not (#101)
+		if ARRANGE.on then return end   -- arranging the Custom layout keeps the buttons up, model or not (#101)
 		if not dynPanelVisible then return end
 		OUI.hide("dynamicPanel")
 		HUD.hide("TokenApplier_hud_dynPanel")
@@ -2476,7 +2502,8 @@
 		lastSelectedGUID  = nil
 		selectedTokenGUID = nil
 	end
-	hideDynamicPanel = VIEW.everyone(hideDynamicPanel)   -- one shared panel for now (stage 3 makes it per player)
+	-- (#58 stage 3) The token panel is per viewer: hide/activate/show work on the running viewer's panel.
+	-- The selection loop runs them for each viewer; HUD_DYN.modelChanged updates everyone showing a model.
 
 	-- Activates the dynamic panel via .show() (not setAttribute) — .show() is the only mechanism that reliably shows this panel on its very first
 	-- activation. Guarded so it's never called while already visible, which avoids retriggering the Grow animation during normal gameplay/polling.
@@ -2486,14 +2513,12 @@
 		HUD.show("TokenApplier_hud_dynPanel")
 		dynPanelVisible = true
 	end
-	activateDynamicPanel = VIEW.everyone(activateDynamicPanel)
 
 	-- Line up / Radial label on both UIs (the style never changes, see CFG.LINEUP)
 	local function setLineUpLabel(isLineUp)
 		OUI.setAttribute("dynLineUpToggle_text", "text", CFG.LINEUP.oui[isLineUp])
 		HUD.setAttribute("TokenApplier_hud_dynLineUpToggle_text", "text", CFG.LINEUP.hud[isLineUp])
 	end
-	setLineUpLabel = VIEW.everyone(setLineUpLabel)
 
 	-- Shows the dynamic panel populated for the given target model.
 	-- Replaces showDynamicButtons().
@@ -2503,7 +2528,7 @@
 		-- Spread buttons, token rows and the HUD Remove All position: one shared routine, so opening
 		-- the panel and changing its tokens can't lay it out differently (Remove All used to stay at
 		-- its build-time spot until a token was added, because this path skipped it).
-		refreshDynamicPanelSlots(targetGUID)
+		HUD_DYN.refresh(targetGUID)   -- this viewer's panel only
 		activateDynamicPanel()
 		lastSelectedGUID = targetGUID
 	end
@@ -2573,7 +2598,7 @@
 			DYN_SLOT.paint(i, nil, selectedTokenGUID == tGUID)   -- colours + shadow only
 		end
 	end
-	refreshSlotHighlights = VIEW.all(refreshSlotHighlights)   -- the selected colour is per viewer
+	refreshSlotHighlights = VIEW.perViewer(refreshSlotHighlights)   -- each viewer has its own selected token
 
 	-- Shows/hides the ‹ › arrows and page dots (OUI + HUD) to match the current page.
 	-- Dots change their background (colors), which updates reliably in place — unlike text colour.
@@ -2586,6 +2611,10 @@
 		vis("histPrev", "TokenApplier_hud_histPrev", historyPage > 0)
 		vis("histNext", "TokenApplier_hud_histNext", historyPage < pages - 1)
 		vis("histDots", "TokenApplier_hud_histDots", pages > 1)
+		OUI.setAttribute("histPrev", "colors", HIST_LOOK.arrowColors(-1))
+		OUI.setAttribute("histNext", "colors", HIST_LOOK.arrowColors(1))
+		HUD.setAttribute("TokenApplier_hud_histPrev", "colors", HIST_LOOK.arrowColors(-1))
+		HUD.setAttribute("TokenApplier_hud_histNext", "colors", HIST_LOOK.arrowColors(1))
 		for p = 1, CFG.HISTORY_PAGES do
 			vis("histDot" .. p, "TokenApplier_hud_histDot" .. p, p <= pages)
 			local s = BTN_STYLE[(p - 1 == historyPage) and "historyDotOn" or "historyDotOff"]
@@ -2706,12 +2735,24 @@
 			if slotActive and tGUID then
 				DYN_SLOT.paint(i, tGUID, selectedTokenGUID == tGUID)   -- name, picture, colours, shadow
 
-				self.setVar("removeSlot_" .. i, tGUID)
-				self.setVar("selectSlot_"  .. i, tGUID)
+				HUD_DYN.slots[i] = tGUID   -- what this viewer's row i ✕ / name buttons act on
 			end
 		end
 	end
-	refreshDynamicPanelSlots = VIEW.all(refreshDynamicPanelSlots)   -- per viewer: Arrange + selection colour
+	HUD_DYN.refresh = refreshDynamicPanelSlots   -- the running viewer's panel only
+
+	-- A model's tokens changed: every viewer whose panel shows that model is refreshed (or closed when it
+	-- has no tokens left). Viewers looking at other models are left alone.
+	function HUD_DYN.modelChanged(targetGUID)
+		if not targetGUID then return end
+		local count = #findTokensForTarget(targetGUID)
+		VIEW.each(function()
+			if lastSelectedGUID == targetGUID then
+				if count > 0 then HUD_DYN.refresh(targetGUID) else hideDynamicPanel() end
+			end
+		end)
+	end
+	refreshDynamicPanelSlots = HUD_DYN.modelChanged
 
 
 
@@ -2821,7 +2862,8 @@
 		-- Shown/hidden live by refreshHistoryNav.
 		local hPages = historyPageCount()
 		local function ouiArrow(id, onClick, tooltip, label, x, on)
-			return '<Button id="' .. id .. '" onClick="' .. onClick .. '" ' .. btnStyle("historyNav")
+			local dir = (id == "histPrev") and -1 or 1
+			return '<Button id="' .. id .. '" onClick="' .. onClick .. '" ' .. btnStyle("historyNav"):gsub('colors="[^"]*"', 'colors="' .. HIST_LOOK.arrowColors(dir) .. '"')
 				.. ' position="' .. x .. ' ' .. (-377 - (HIST_LOOK.ouiRowGap - 2) / 2) .. ' -30" rotation="0 0 0" width="14" height="' .. (222 + (HIST_LOOK.ouiRowGap - 2)) .. '" tooltip="' .. tooltip .. '"'
 				.. ' active="' .. (on and "True" or "False") .. '">'
 				.. '<Text text="' .. label .. '" color="' .. BTN_STYLE.historyNav.textColor .. '" fontSize="18" fontStyle="Bold" alignment="MiddleCenter" /></Button>'
@@ -3427,7 +3469,7 @@
 		local hudPages = historyPageCount()
 		local function hudArrow(id, onClick, tooltip, label, x, on)
 			return '<Button id="' .. id .. '" rectAlignment="LowerCenter" offsetXY="' .. x .. ' 29" width="10" height="113"'
-				.. ' onClick="' .. g .. '/' .. onClick .. '" ' .. btnStyle("historyNav") .. ' tooltip="' .. tooltip .. '"'
+				.. ' onClick="' .. g .. '/' .. onClick .. '" ' .. btnStyle("historyNav"):gsub('colors="[^"]*"', 'colors="' .. HIST_LOOK.arrowColors(id:find("Prev") and -1 or 1) .. '"') .. ' tooltip="' .. tooltip .. '"'
 				.. ' active="' .. (on and "True" or "False") .. '">'
 				.. '<Text text="' .. label .. '" color="' .. BTN_STYLE.historyNav.textColor .. '" fontSize="12" fontStyle="Bold" alignment="MiddleCenter" /></Button>'
 		end
@@ -4115,10 +4157,12 @@
 						HUD.show("TokenApplier_hud_restore")
 					end
 				end)
-				-- The fresh HUD starts with the dynamic panel closed; clear the flags so the
-				-- selection loop re-opens it on its next tick if a model with tokens is selected
-				dynPanelVisible  = false
-				lastSelectedGUID = nil
+				-- The fresh HUD starts with the dynamic panel closed; clear each copy's flags so the
+				-- selection loop re-opens it on its next tick if that player has a model with tokens selected
+				for _, c in ipairs(HUD.copies) do
+					local st = VIEW.stateOf(c)
+					st.dynPanelVisible, st.lastSelectedGUID = false, nil
+				end
 			end, function() return not UI.loading end)
 		end, 0.1)
 	end
@@ -4215,7 +4259,7 @@
 -- ──────────────────────────────────────────────────────────────
 
 	local function handleRemove(slotIndex, playerColor)
-	    local tGUID = self.getVar("removeSlot_" .. slotIndex)
+	    local tGUID = HUD_DYN.slots[slotIndex]
 	    if not tGUID then return end
 	    local name  = getTokenName(tGUID)
 	    local token = getObjectFromGUID(tGUID)
@@ -4224,12 +4268,7 @@
 	    hoverEntries[tGUID] = nil
 	    saveState()
 		invalidateTargetMap()
-	    local newTokens = prevTarget and findTokensForTarget(prevTarget) or {}
-	    if #newTokens > 0 then
-			refreshDynamicPanelSlots(prevTarget)
-		else
-			hideDynamicPanel()
-		end
+	    HUD_DYN.modelChanged(prevTarget)   -- everyone looking at that model sees one token fewer
 	    local targetObj  = prevTarget and getObjectFromGUID(prevTarget)
 	    local targetName = targetObj and targetObj.getName() or "Unknown"
 	    printToColor("Removed token: " .. name, playerColor, { 1, 0.5, 0.5 })
@@ -4248,7 +4287,7 @@
 -- ──────────────────────────────────────────────────────────────
 
 	local function handleSelectToken(slotIndex)
-	    local tGUID = self.getVar("selectSlot_" .. slotIndex)
+	    local tGUID = HUD_DYN.slots[slotIndex]
 	    if not tGUID then return end
 	    if selectedTokenGUID == tGUID then
 	        selectedTokenGUID = nil
@@ -4291,7 +4330,7 @@
 
 		saveState()
 		invalidateTargetMap()
-		hideDynamicPanel()
+		VIEW.each(hideDynamicPanel)   -- the selection loop reopens each panel on its next tick
 
 		if transferred < total then
 			broadcastToColor(
@@ -4367,13 +4406,8 @@
 			end
 			return {}
 		end
-		local function checkSelections()
-			-- Each player mid-transfer: only THEIR OWN selection picks the destination
-			for colour, _ in pairs(pendingTransfers) do
-				local sel = getPlayerSelection(colour)
-				if #sel > 0 then tryCompleteTransfer(colour, sel[1].getGUID()) end
-			end
-			local sel = getSelection()
+		-- Opens / closes the RUNNING viewer's token panel for this selection (run inside VIEW.run)
+		local function updatePanel(sel)
 			if #sel > 0 then
 				dynHideDelay = false
 				local guid   = sel[1].getGUID()
@@ -4393,6 +4427,26 @@
 					end
 				end
 			end
+		end
+		-- Nothing for updatePanel to do for this viewer? (skips swapping its settings in every tick)
+		local function idle(st, sel)
+			if #sel == 0 then return not st.dynPanelVisible end
+			local guid = sel[1].getGUID()
+			return st.dynPanelVisible and not st.dynHideDelay and st.lastSelectedGUID == guid
+				and #findTokensForTarget(guid) > 0
+		end
+		local function checkSelections()
+			-- Each player mid-transfer: only THEIR OWN selection picks the destination
+			for colour, _ in pairs(pendingTransfers) do
+				local sel = getPlayerSelection(colour)
+				if #sel > 0 then tryCompleteTransfer(colour, sel[1].getGUID()) end
+			end
+			-- #58 stage 3: each HUD copy follows ITS player's selection; the object follows anyone's
+			for _, c in ipairs(HUD.copies) do
+				local mine = pendingTransfers[c] and {} or getPlayerSelection(c)
+				if not idle(VIEW.stateOf(c), mine) then VIEW.run(c, updatePanel, mine) end
+			end
+			VIEW.run("OUI", updatePanel, getSelection())
 		end
 		-- pcall: one error used to end this loop, so the dynamic buttons were gone until a reload (#114).
 		-- Now it is reported once and the loop carries on.
@@ -4945,7 +4999,9 @@
 		local targetGUID = sel[1].getGUID()
 		modelLineUp[targetGUID] = not modelLineUp[targetGUID]
 		saveState()
-		setLineUpLabel(modelLineUp[targetGUID])
+		VIEW.each(function()   -- everyone whose panel shows this model
+			if lastSelectedGUID == targetGUID then setLineUpLabel(modelLineUp[targetGUID] or false) end
+		end)
 	end
 
 -- ──────────────────────────────────────────────────────────────
@@ -5025,6 +5081,7 @@
 	    end
 	    local pos    = target.getPosition()
 	    pos.y = pos.y + offset
+	    local who = VIEW.current   -- whose panel opens on the model once the token has spawned
 	    spawnTemplateAt(pos, scale, false, false, function(token)
 	        if not token then
 	            printToColor("Failed to spawn token.", playerColor, { 1, 0.3, 0.3 }) return
@@ -5038,10 +5095,13 @@
 	        local targetName = targetObj and targetObj.getName() or "Unknown"
 	        printToColor("Added token: " .. getTokenName(newGUID), playerColor, { 0.5, 1, 0.5 })
 	        printToColor("  to " .. targetName .. " (" .. targetGUID .. ")", playerColor, { 1, 1, 1 })
-		-- Force panel refresh
-			lastSelectedGUID = targetGUID
-			refreshDynamicPanelSlots(targetGUID)
-			activateDynamicPanel()
+		-- Force panel refresh: the adder's panel opens on that model now; everyone else looking at it updates
+			VIEW.run(who, function()
+				lastSelectedGUID = targetGUID
+				HUD_DYN.refresh(targetGUID)
+				activateDynamicPanel()
+			end)
+			HUD_DYN.modelChanged(targetGUID)
 		end)
 	end
 
