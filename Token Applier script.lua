@@ -1,5 +1,5 @@
 -- ==============================================================
---  Token Applier – v1.6.4
+--  Token Applier – v1.6.5
 --  One controller handles any token type via full JSON template
 -- ==============================================================
 
@@ -2859,7 +2859,7 @@
 
 			table.insert(lines, '    <Button id="histBtn' .. i .. '"')
 			table.insert(lines, '      onClick="btn_history_' .. i .. '"')
-			table.insert(lines, '      tooltip="' .. tooltipText .. '"')
+			table.insert(lines, '      tooltip="' .. xmlAttrText(tooltipText) .. '"')   -- names can hold " & <: unescaped, they break the whole UI
 			table.insert(lines, '      ' .. btnStyle(style))
 			table.insert(lines, '      width="100" height="100"')
 			table.insert(lines, '      padding="3 3 3 3">')
@@ -3443,7 +3443,7 @@
 
 			table.insert(lines, '    <Button id="TokenApplier_hud_hist_' .. i .. '"')
 			table.insert(lines, '      onClick="' .. g .. '/hud_history_' .. i .. '"')
-			table.insert(lines, '      tooltip="' .. tooltipText .. '"')
+			table.insert(lines, '      tooltip="' .. xmlAttrText(tooltipText) .. '"')   -- names can hold " & <: unescaped, they break the whole UI
 			table.insert(lines, '      ' .. btnStyle(style))
 			table.insert(lines, '      width="54" height="54"')
 			table.insert(lines, '      padding="2 2 2 2">')
